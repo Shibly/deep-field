@@ -1,18 +1,21 @@
 import type { Settings } from '../state/store.ts'
-import { DEFAULT_SETTINGS, type Quality, useStore } from '../state/store.ts'
+import { DEFAULT_SETTINGS, type Quality, usePick } from '../state/store.ts'
 import { CloseButton, Modal, Switch } from './parts.tsx'
 
-export const LAYERS: { title: string; items: [keyof Settings, string][] }[] = [
+export const LAYERS: { title: string; mode?: 'sky' | 'deep'; items: [keyof Settings, string][] }[] = [
   { title: 'Names', items: [['planetNames', 'Planets'], ['moonNames', 'Moons'], ['smallNames', 'Asteroids, comets and spacecraft'], ['placeNames', 'Craters, mountains and landing sites']] },
   { title: 'Orbits', items: [['planetOrbits', 'Planets'], ['moonOrbits', 'Moons'], ['smallOrbits', 'Asteroids and comets']] },
-  { title: 'Objects', items: [['smallBodies', 'Asteroids and comets'], ['rings', 'Rings'], ['clouds', 'Clouds'], ['atmospheres', 'Atmospheres'], ['stars', 'Stars'], ['milkyWay', 'Milky Way']] },
+  { title: 'Objects', items: [['smallBodies', 'Asteroids and comets'], ['rings', 'Rings'], ['clouds', 'Clouds'], ['atmospheres', 'Atmospheres'], ['stars', 'Stars'], ['milkyWay', 'Milky Way'], ['figures', 'Constellations']] },
   { title: 'Guides', items: [['orbitDetails', 'Closest point, nodes and tilt'], ['axes', 'Axes and direction of spin'], ['distances', 'Distances under names'], ['ecliptic', 'Plane of Earth’s orbit'], ['equator', 'Equator of the world in view']] },
   { title: 'Light', items: [['shadows', 'Shadows and eclipses'], ['nightFill', 'Light up night sides'], ['bloom', 'Glow around bright objects'], ['solarActivity', 'Flares and prominences on the Sun']] },
+  { title: 'Planetarium', mode: 'sky', items: [['ground', 'Ground'], ['daylight', 'Daylight'], ['constellations', 'Constellation lines'], ['constellationNames', 'Constellation names'], ['starNames', 'Star names'], ['deepSky', 'Nebulae, clusters and galaxies'], ['deepSkyNames', 'Their names and outlines'], ['milkyWay', 'Milky Way']] },
+  { title: 'Sky grids', mode: 'sky', items: [['gridHorizon', 'Height and compass bearing'], ['gridEquator', 'Right ascension and declination'], ['gridEcliptic', 'Yearly path of the Sun']] },
+  { title: 'Deep space', mode: 'deep', items: [['rings3d', 'Distance rings'], ['starNames', 'Star names'], ['deepSky', 'Nebulae, clusters and galaxies'], ['deepSkyNames', 'Their names'], ['milkyWay', 'Milky Way backdrop']] },
 ]
 const QUALITY: [Quality | 'auto', string][] = [['auto', 'Automatic'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]
 
 export function SettingsDialog() {
-  const { settings, setSetting, quality, activeQuality, renderer, set } = useStore()
+  const { settings, setSetting, quality, activeQuality, renderer, set } = usePick('settings', 'setSetting', 'quality', 'activeQuality', 'renderer', 'set')
   const close = () => set({ dialog: null })
   return (
     <Modal label="Settings" onClose={close} className="settings">

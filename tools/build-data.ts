@@ -4,7 +4,7 @@
  *
  * Usage: node tools/build-data.ts
  */
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { parseKernel } from './lib/pck.ts'
@@ -166,15 +166,18 @@ function csv(path: string, sep: string): Row[] {
 }
 const hyg = csv('sky/hyg.csv', ',').filter((s) => s.id !== '0' && s.mag !== '')
 hyg.sort((a, b) => Number(a.mag) - Number(b.mag))
-const bright = hyg.filter((s) => Number(s.mag) <= 6.5)
+// Everything visible to the eye, and fainter stars that have a name, such as Proxima Centauri.
+const listed = (s: { mag: string; proper: string }) => Number(s.mag) <= 6.5 || !!s.proper
+const bright = hyg.filter((s) => listed(s as never))
 write('public/data/stars.json', {
   source: 'HYG Database 4.1 (Hipparcos, Yale Bright Star, Gliese). CC BY-SA 4.0',
   // Distance 0 means no reliable parallax: HYG marks those with 100000 pc.
   fields: ['raDeg', 'decDeg', 'mag', 'bv', 'distPc', 'pmRa', 'pmDec', 'hip', 'name', 'bayer', 'flam', 'con', 'spect'],
   rows: bright.map((s) => [round(Number(s.ra) * 15, 5), round(Number(s.dec), 5), Number(s.mag), s.ci === '' ? null : Number(s.ci), Number(s.dist) >= 100000 ? 0 : sig(Number(s.dist), 5),
-    Number(s.pmra || 0), Number(s.pmdec || 0), Number(s.hip || 0), s.proper, s.bayer, s.flam, s.con, s.spect]),
+    // HYG cuts proper motions at 9999.99, which only Barnard's Star exceeds (Gaia DR3).
+    Number(s.pmra || 0), s.hip === '87937' ? 10362.39 : Number(s.pmdec || 0), Number(s.hip || 0), s.proper, s.bayer, s.flam, s.con, s.spect]),
 })
-const faint = hyg.filter((s) => Number(s.mag) > 6.5)
+const faint = hyg.filter((s) => !listed(s as never))
 const bin = new DataView(new ArrayBuffer(faint.length * 12))
 faint.forEach((s, i) => {
   bin.setUint16(i * 12, Math.round((Number(s.ra) / 24) * 65535), true)
@@ -208,11 +211,35 @@ const dso = ngc.filter((o) => o.RA && !['Dup', 'NonEx', '*', '**', 'Other'].incl
   .filter(({ o, mag }) => o.M || o['Common names'] || mag <= 11)
   .map(({ o, mag }) => [o.Name.replace(/^(NGC|IC)0*(\d+.*)$/, '$1 $2'), o.M ? Number(o.M) : null, o.Type, round(hms(o.RA), 4), round(dms(o.Dec), 4), mag === 99 ? null : mag,
     Number(o.MajAx) || null, Number(o.MinAx) || null, Number(o.PosAng) || 0, o.Const, o['Common names'], o.Hubble || null, o.Redshift ? Number(o.Redshift) : null])
+// Published distances from Wikidata (tools/fetch-dso-distances.ts), else Hubble's law for galaxies whose redshift is not dominated by local motion.
+const published: Record<string, number | null> = {
+  ...(existsSync(cache('wikidata/distances.json')) ? json('wikidata/distances.json') : {}),
+  'NGC 224': 765_000, // Riess et al. 2012, Cepheids
+  'NGC 7654': 1_653, // Cantat-Gaudin et al. 2020, Gaia parallaxes
+  'NGC 4254': 16_500_000, 'NGC 4321': 16_500_000, // Virgo Cluster mean, Mei et al. 2007
+  'NGC 205': 820_000, // McConnachie 2012
+  'ESO056-115': 49_590, 'NGC 2070': 49_590, // Pietrzynski et al. 2019, eclipsing binaries
+  'ESO356-004': 147_000, 'ESO351-030': 86_000, PGC088608: 86_000, UGC05470: 254_000, PGC000143: 933_000, // McConnachie 2012
+  'ESO097-013': 4_200_000, // Tully et al. 2009
+  C041: 47, Mel111: 86, C014: 2_340, // Gaia Collaboration, Babusiaux et al. 2018
+  'NGC 1432': 136, 'NGC 1435': 136, 'IC 349': 136, // In front of or among the Pleiades, Gaia
+  'IC 434': 400, B033: 400, 'NGC 2024': 400, 'IC 4604': 139, // Zucker et al. 2019, 2020
+  'NGC 6960': 735, 'NGC 6992': 735, 'NGC 6995': 735, // Fesen et al. 2018
+  'NGC 3372': 2_350, 'NGC 2237': 1_500, 'NGC 2238': 1_500, // Shull et al. 2021; Muzic et al. 2022
+  C099: 188, // Corradi et al. 2004
+  'NGC 2573': null, // The stored value is wrong by four orders of magnitude
+}
+const KM_S_MPC = 70
+for (const d of dso) {
+  const z = d[12] as number | null, pc = published[d[0] as string]
+  const hubble = !pc && /^G/.test(d[2] as string) && z !== null && z > 0.003
+  d.push(pc ?? (hubble ? Number(((z! * 299_792.458) / KM_S_MPC * 1e6).toPrecision(3)) : null), pc ? 'published' : hubble ? 'redshift' : null)
+}
 const messier = new Set(dso.map((d) => d[1]).filter(Boolean))
 console.log(`  deep sky ${dso.length}, Messier missing:`, Array.from({ length: 110 }, (_, i) => i + 1).filter((m) => !messier.has(m)).join(',') || 'none')
 write('public/data/dso.json', {
   source: 'OpenNGC by Mattia Verga. CC BY-SA 4.0',
-  fields: ['id', 'messier', 'type', 'raDeg', 'decDeg', 'mag', 'majArcmin', 'minArcmin', 'paDeg', 'con', 'names', 'hubble', 'redshift'], rows: dso,
+  fields: ['id', 'messier', 'type', 'raDeg', 'decDeg', 'mag', 'majArcmin', 'minArcmin', 'paDeg', 'con', 'names', 'hubble', 'redshift', 'distPc', 'distFrom'], rows: dso,
 })
 
 // --- Reference positions for the tests ------------------------------------------------------------------------

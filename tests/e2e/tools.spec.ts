@@ -1,4 +1,4 @@
-import { brightness, expect, open, test } from './helpers.ts'
+import { brightness, expect, open, spot, test } from './helpers.ts'
 
 test('an eclipse found in the list darkens the Moon', async ({ page }, info) => {
   await open(page, info)
@@ -13,10 +13,11 @@ test('an eclipse found in the list darkens the Moon', async ({ page }, info) => 
   await expect(page.locator('.card')).toContainText('14 March 2025, 06:58 UTC')
   await expect.poll(() => page.evaluate(() => window.meridian.rig.target)).toBe('moon')
   await page.waitForTimeout(3500)
-  const during = await brightness(page, 720, 450, 60)
+  const moon = await spot(page, 'moon')
+  const during = await brightness(page, moon.x, moon.y, 60)
   await page.evaluate(() => window.meridian.clock.set(Date.parse('2025-03-14T01:00:00Z')))
   await page.waitForTimeout(600)
-  const before = await brightness(page, 720, 450, 60)
+  const before = await brightness(page, moon.x, moon.y, 60)
   expect(during).toBeGreaterThan(4)
   expect(during).toBeLessThan(before * 0.5)
   // The replay stops by itself at the end of the event.
@@ -50,7 +51,8 @@ test('distances are measured between any two bodies', async ({ page }, info) => 
 test('a click in the scene sets the other end of a measurement', async ({ page }, info) => {
   await open(page, info)
   await page.evaluate(() => (window as any).meridianStore.setState({ measure: { a: 'earth', b: null } }))
-  await page.mouse.click(720, 450)
+  const sun = await spot(page, 'sun')
+  await page.mouse.click(sun.x, sun.y)
   await expect(page.locator('.card')).toContainText('Earth to Sun')
   await expect(page.locator('.panel-right')).toHaveCount(0)
 })

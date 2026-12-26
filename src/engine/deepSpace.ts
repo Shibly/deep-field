@@ -1,0 +1,301 @@
+import { Quaternion, Vector3 } from 'three/webgpu'
+import { GALAXY_ID, type SkyData, deepName, skyDirection, starName } from '../data/skydata.ts'
+import { DEG, TAU, type Vec3, add, cross, dot, eqToEcl, fromRaDec, len, norm, scale, sub, wrapPi } from '../ephemeris/vec.ts'
+import type { Settings } from '../state/store.ts'
+import { lookQuaternion } from './camera.ts'
+import { toThree } from './frame.ts'
+import { GlowField, placeOf } from './glow.ts'
+import { type LineBatch, PointBatch } from './lines.ts'
+import type { Mark } from './overlay.ts'
+import { type N, t } from './shading.ts'
+import { type Sky, starColor } from './sky.ts'
+
+export const LY = 3.261564 // light-years in a parsec
+/** Direction of the galactic centre and north pole (J2000), and the Sun's distance from the centre: GRAVITY 2019, Bennett & Bovy 2019. */
+const GX = eqToEcl(fromRaDec(266.405 * DEG, -28.936 * DEG)), GZ = eqToEcl(fromRaDec(192.8595 * DEG, 27.1283 * DEG)), GY = cross(GZ, GX)
+const SUN_R = 8178, SUN_Z = 20.8
+const ID: Vec3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+const CLOSEST = 0.0016, FARTHEST = 2.2e8
+
+/** The view stands on Earth's orbital plane near home and on the plane of the galaxy far away. */
+function axesAt(reach: number) {
+  const g = Math.min(1, Math.max(0, (Math.log10(reach) - 0.3) / 2.2)), b = g * g * (3 - 2 * g)
+  const z = norm(add(scale(ID[2], 1 - b), scale(GZ, b))), x0 = add(scale(ID[0], 1 - b), scale(GX, b)), x = norm(sub(x0, scale(z, dot(x0, z))))
+  return { x, y: cross(z, x), z }
+}
+
+/** Galactocentric x toward the far side, y along rotation, z north, to parsecs from the Sun in ecliptic axes. */
+const fromGalaxy = (x: number, y: number, z: number): Vec3 => add(add(scale(GX, x + SUN_R), scale(GY, y)), scale(GZ, z - SUN_Z))
+export const GALAXY_CENTRE = fromGalaxy(0, 0, 0)
+
+/** Spiral arms as log spirals: bearing from the Sun-centre line and radius at a reference point, and pitch. After Reid et al. 2019, rounded. */
+const ARMS: [beta: number, r: number, pitch: number, from: number, to: number][] = [[18, 4460, 9, -190, 60], [23, 4910, 14, -260, 80], [24, 6040, 14, -270, 90], [9, 8260, 11.4, -45, 40], [40, 8870, 10, -290, 110], [18, 12240, 9.4, -230, 70]]
+
+function seeded(seed: number) { let s = seed >>> 0; return () => { s = (s + 0x6d2b79f5) | 0; let x = Math.imul(s ^ (s >>> 15), 1 | s); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296 } }
+
+/** A cloud of light with the measured shape of our galaxy: bar, disc and arms. The single points are not real stars. */
+function galaxyPoints(n: number) {
+  const r = seeded(7), gauss = () => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(TAU * r())
+  const place = new Float32Array(n * 4), tint = new Float32Array(n * 4), v = new Vector3()
+  for (let i = 0; i < n; i++) {
+    const kind = r()
+    let x = 0, y = 0, z = 0, size = 160, c: [number, number, number] = [1, 0.84, 0.62], power = 0.05
+    if (kind < 0.2) { // Bar and bulge, the near end turned 28 degrees toward positive longitude
+      const long = gauss() * 1900, a = 28 * DEG
+      const w = gauss() * 620
+      x = long * -Math.cos(a) - w * Math.sin(a); y = long * Math.sin(a) - w * Math.cos(a); z = gauss() * 380; size = 260; power = 0.034
+    } else if (kind < 0.55) { // Smooth disc, scale length 2.6 kpc
+      const R = Math.min(15500, -2600 * Math.log(1 - r() * 0.997) + -900 * Math.log(1 - r())), a = r() * TAU
+      x = R * Math.cos(a); y = R * Math.sin(a); z = gauss() * (180 + R * 0.012); size = 330; c = [0.92, 0.84, 0.76]; power = 0.022
+    } else { // Arms
+      const [beta, r0, pitch, from, to] = ARMS[Math.floor(r() * ARMS.length)]
+      const b = from + (to - from) * r()
+      const R = r0 * Math.exp(-(b - beta) * DEG * Math.tan(pitch * DEG)) + gauss() * 260
+      const a = Math.PI - b * DEG
+      if (R > 15800 || R < 2900) { place[i * 4 + 3] = 0; continue }
+      x = R * Math.cos(a) + gauss() * 120; y = R * Math.sin(a) + gauss() * 120; z = gauss() * 70
+      const fresh = r()
+      size = fresh < 0.1 ? 75 : 170; c = fresh < 0.1 ? [1, 0.42, 0.5] : [0.62, 0.77, 1]; power = (fresh < 0.1 ? 0.13 : 0.074) * Math.exp(-(R - 5000) / 7000)
+    }
+    toThree(fromGalaxy(x, y, z), v).toArray(place, i * 4)
+    place[i * 4 + 3] = size * (0.6 + r() * 0.9)
+    tint.set([...c, power], i * 4)
+  }
+  return { place, tint }
+}
+
+/** Stars, nebulae and galaxies at their measured distances, from the edge of the Solar System out to the Virgo Cluster and beyond. */
+export class DeepSpace {
+  /** Viewer and pivot, parsecs from the Sun in ecliptic axes. */
+  eye: Vec3 = [0, 0, 0]
+  target: Vec3 = [0, 0, 0]
+  tracked: string | null = 'sun'
+  private yaw = 0.6
+  private pitch = 0.4
+  private zoomed = Math.log(40)
+  private goal = { yaw: 0.6, pitch: 0.4, zoomed: Math.log(40) }
+  private flight: { t: number; seconds: number; from: Vec3; to: Vec3; a: number; b: number; bump: number } | null = null
+  private readonly u = { eye: t.uniform(new Vector3()), limit: t.uniform(7), unit: t.uniform(1), pixel: t.uniform(0.001), galaxy: t.uniform(0) } as Record<string, N>
+  private readonly stars: PointBatch
+  private faint: PointBatch | null = null
+  private readonly galaxy: PointBatch
+  private readonly glow: GlowField
+  private readonly at: (Vec3 | null)[]
+  private readonly abs: number[]
+  private readonly data: SkyData
+  private readonly sky: Sky
+  private up: Vec3 = [0, 0, 1]
+  private right: Vec3 = [1, 0, 0]
+
+  constructor(data: SkyData, sky: Sky, rich: boolean) {
+    this.data = data; this.sky = sky
+    this.at = data.stars.map((s) => (s.distPc ? scale(skyDirection(s.ra, s.dec), s.distPc) : null))
+    this.abs = data.stars.map((s) => (s.distPc ? s.mag - 5 * Math.log10(s.distPc) + 5 : 99))
+    this.stars = this.starBatch(data.stars.length + 1)
+    const v = new Vector3()
+    data.stars.forEach((s, i) => { toThree(this.at[i] ?? [0, 0, 0], v); this.stars.place.setXYZW(i, v.x, v.y, v.z, this.abs[i]); this.stars.tint.setXYZW(i, ...starColor(s.bv), 1) })
+    this.stars.place.setXYZW(data.stars.length, 0, 0, 0, 4.83); this.stars.tint.setXYZW(data.stars.length, ...starColor(0.65), 1)
+    const n = rich ? 42_000 : 20_000, g = galaxyPoints(n)
+    const u = this.u
+    this.galaxy = new PointBatch(n, {
+      depthTest: false, logDepth: false, renderOrder: -145,
+      move: (p) => { const d = p.sub(u.eye); return d.div(t.max(d.length(), 1e-6)).mul(1000) },
+      shape: (_x: N, size: N, tint: N, p: N) => {
+        const d = t.max(p.sub(u.eye).length(), 1)
+        const px = size.div(d).div(u.pixel).toVar()
+        // Points beside the viewer would fill the view, so they thin out instead.
+        const near = t.smoothstep(2, 9, d.div(t.max(size, 1)))
+        return { size: px.clamp(1.2, 90), strength: tint.w.mul(near).mul(u.galaxy).mul(t.min(1, px.div(1.2).pow(1.3))).mul(t.step(0.5, size)) }
+      },
+    })
+    this.galaxy.place.array.set(g.place); this.galaxy.tint.array.set(g.tint)
+    this.glow = new GlowField(data.deep, true, -140)
+    this.loadFaint()
+  }
+
+  private starBatch(count: number) {
+    const u = this.u
+    return new PointBatch(count, {
+      depthTest: false, logDepth: false, renderOrder: -150,
+      move: (p) => { const d = p.sub(u.eye); return d.div(t.max(d.length(), 1e-9)).mul(1000) },
+      shape: (_x: N, abs: N, _t: N, p: N) => {
+        const d = t.max(p.sub(u.eye).length(), 1e-6)
+        const mag = abs.add(t.log2(d).mul(5 / Math.log2(10))).sub(5)
+        const flux = t.pow(t.float(10), u.limit.sub(mag).mul(0.4)).toVar()
+        return { size: t.pow(flux, 0.17).mul(1.15).clamp(1.15, 26).mul(u.unit), strength: t.select(flux.lessThan(1), t.float(0), t.pow(flux, 0.42).mul(0.16).min(2.6)) }
+      },
+    })
+  }
+
+  /** Uses the faint stars once the sky has them. */
+  loadFaint() {
+    const buf = this.sky.faintData
+    if (this.faint || !buf) return
+    const view = new DataView(buf), n = Math.floor(buf.byteLength / 12), v = new Vector3()
+    const b = this.starBatch(n)
+    for (let i = 0; i < n; i++) {
+      const o = i * 12, dist = view.getFloat32(o + 8, true)
+      const p = scale(skyDirection((view.getUint16(o, true) / 65535) * 360, (view.getInt16(o + 2, true) / 32767) * 90), dist || 1)
+      toThree(p, v)
+      b.place.setXYZW(i, v.x, v.y, v.z, dist ? view.getInt16(o + 4, true) / 1000 - 5 * Math.log10(dist) + 5 : 99)
+      b.tint.setXYZW(i, ...starColor(view.getInt16(o + 6, true) / 1000), 1)
+    }
+    this.faint = b
+  }
+
+  get batches() { return [this.stars, this.galaxy, ...(this.faint ? [this.faint] : [])] }
+  get meshes() { return [...this.batches.map((b) => b.mesh), this.glow.mesh] }
+  get distance() { return Math.exp(this.zoomed) }
+  get fromSun() { return len(this.eye) }
+
+  /** Where an object is, or null when its distance is unknown. */
+  position(id: string): Vec3 | null {
+    if (id === 'sun') return [0, 0, 0]
+    if (id === GALAXY_ID) return GALAXY_CENTRE
+    const i = this.data.stars.findIndex((s) => s.id === id)
+    if (i >= 0) return this.at[i]
+    const d = this.data.deepById.get(id)
+    return d?.distPc ? placeOf(d).at : null
+  }
+
+  private distanceFor(id: string): number {
+    if (id === GALAXY_ID) return 42_000
+    const d = this.data.deepById.get(id)
+    return d ? placeOf(d).radius * (d.kind === 'galaxy' ? 3.4 : 5) : id === 'sun' ? 12 : 1.2
+  }
+
+  start(yaw: number, pitch: number, distance: number) {
+    this.flight = null
+    this.target = [0, 0, 0]; this.tracked = 'sun'
+    this.yaw = this.goal.yaw = yaw; this.pitch = this.goal.pitch = pitch; this.zoomed = this.goal.zoomed = Math.log(distance)
+  }
+
+  goTo(id: string, seconds = 3.4, distance?: number): boolean {
+    const to = this.position(id)
+    if (!to) return false
+    const b = Math.log(distance ?? this.distanceFor(id)), gap = len(sub(to, this.target))
+    // Rise far enough to see both ends of the journey, then come down.
+    this.flight = { t: 0, seconds, from: this.target, to, a: this.zoomed, b, bump: Math.max(0, Math.log(Math.max(gap * 1.1, 1e-9)) - Math.max(this.zoomed, b)) }
+    this.goal.zoomed = b
+    this.tracked = id
+    if (id.startsWith('dso:') && id !== GALAXY_ID) {
+      // Arrive on the side that faces us, a little off to one side, so the shape matches the photographs.
+      const { x, y, z } = axesAt(Math.max(Math.exp(b), len(to))), h = scale(norm(to), -1)
+      const yaw = Math.atan2(dot(h, y), dot(h, x)) + 0.3
+      this.goal.yaw = this.yaw + wrapPi(yaw - this.yaw); this.goal.pitch = Math.max(-1.35, Math.min(1.35, Math.asin(dot(h, z)) + 0.12))
+    }
+    return true
+  }
+  get flying() { return this.flight !== null }
+  get pose() { return { yaw: this.goal.yaw, pitch: this.goal.pitch } }
+
+  turn(dx: number, dy: number) { this.goal.yaw -= dx; this.goal.pitch = Math.max(-1.5, Math.min(1.5, this.goal.pitch + dy)) }
+  zoom(amount: number) { if (this.flight && this.flight.t > 0.6) this.flight = null; if (!this.flight) this.goal.zoomed = Math.max(Math.log(CLOSEST), Math.min(Math.log(FARTHEST), this.goal.zoomed - amount * 1.4)) }
+
+  aim(dt: number, still: boolean, out: Quaternion) {
+    const k = 1 - Math.exp(-(still ? 60 : this.flight ? 2.2 : 8) * dt)
+    this.yaw += wrapPi(this.goal.yaw - this.yaw) * k
+    this.pitch += (this.goal.pitch - this.pitch) * k
+    const f = this.flight
+    if (f) {
+      f.t = Math.min(1, f.t + dt / (still ? 0.01 : f.seconds))
+      const s = f.t * f.t * f.t * (f.t * (6 * f.t - 15) + 10)
+      // Most of the sideways travel happens while high up.
+      const m = f.bump > 0 ? Math.min(1, Math.max(0, (s - 0.18) / 0.64)) : s, w = m * m * (3 - 2 * m)
+      this.target = add(scale(f.from, 1 - w), scale(f.to, w))
+      this.zoomed = f.a + (f.b - f.a) * s + f.bump * (4 * s * (1 - s)) ** 0.8
+      if (f.t >= 1) this.flight = null
+    } else this.zoomed += (this.goal.zoomed - this.zoomed) * k
+    const { x, y, z } = axesAt(Math.max(this.distance, len(this.target)))
+    const c = Math.cos(this.pitch)
+    const h = add(add(scale(x, c * Math.cos(this.yaw)), scale(y, c * Math.sin(this.yaw))), scale(z, Math.sin(this.pitch)))
+    this.up = z
+    this.eye = add(this.target, scale(h, this.distance))
+    this.right = norm(cross(scale(h, -1), z))
+    lookQuaternion(scale(h, -1), z, out)
+  }
+
+  light(ppr: number, unit: number, o: Settings) {
+    toThree(this.eye, this.u.eye.value)
+    this.u.unit.value = unit; this.u.pixel.value = 1 / ppr
+    const out = this.fromSun, s = Math.min(1, Math.max(0, (Math.log10(Math.max(out, 1)) - 2.5) / 1.1))
+    this.u.galaxy.value = s * s * (3 - 2 * s)
+    this.sky.uniforms.glow.value = 0.2 * (1 - this.u.galaxy.value)
+    toThree(this.eye, this.glow.uniforms.eye.value)
+    this.glow.uniforms.pixel.value = 1 / ppr
+    this.glow.uniforms.gain.value = 0.7
+    this.glow.mesh.visible = o.deepSky
+  }
+
+  private scaled = 1
+  /** Relative position shrunk to a comfortable size; perspective is unchanged by scaling about the eye. */
+  private rel(p: Vec3): Vec3 { return scale(sub(p, this.eye), this.scaled) }
+
+  drawLines(batch: LineBatch, ratio: number, o: Settings) {
+    this.scaled = 100 / this.distance
+    if (!o.rings3d) return
+    const decade = Math.log10(this.fromSun * LY)
+    const u = norm(cross(this.up, [0.3, 0.5, 0.1])), v = cross(this.up, u)
+    for (let k = 0; k <= 8; k++) {
+      const alpha = 0.34 * Math.max(0, 1 - Math.abs(decade - 0.25 - k) / 1.5)
+      if (alpha < 0.02) continue
+      const r = 10 ** k / LY
+      let last = this.rel(scale(u, r))
+      for (let i = 1; i <= 128; i++) {
+        const a = (i / 128) * TAU, next = this.rel(add(scale(u, r * Math.cos(a)), scale(v, r * Math.sin(a))))
+        batch.add(last[0], last[2], -last[1], alpha, next[0], next[2], -next[1], alpha, 0.33, 0.52, 0.64, 0.4 * ratio)
+        last = next
+      }
+    }
+  }
+
+  marks(o: Settings, selected: string | null, project: (rel: Vec3) => { x: number; y: number } | null, ppr: number): Mark[] {
+    const out: Mark[] = []
+    const put = (id: string, text: string, p: Vec3, extra: Partial<Mark>) => {
+      const q = project(this.rel(p))
+      if (q) out.push({ id, text, x: q.x, y: q.y, r: 3, color: '#eceae4', priority: 0, alpha: 0.85, selected: id === selected, dot: false, size: 12, anchor: 'right', ...extra })
+    }
+    const far = this.fromSun
+    put('sun', 'Sun', [0, 0, 0], { priority: 1e7, dot: far > 3 })
+    if (far > 6000) put(GALAXY_ID, 'Milky Way', GALAXY_CENTRE, { priority: 1e6, anchor: 'below', r: Math.min(60, (3000 / Math.max(1, len(sub(this.eye, GALAXY_CENTRE)))) * ppr) })
+    if (o.starNames && far < 900) {
+      let n = 0
+      for (let i = 0; i < this.data.stars.length && n < 70; i++) {
+        const p = this.at[i], s = this.data.stars[i]
+        if (!p || !s.name) continue
+        const m = this.abs[i] + 5 * Math.log10(Math.max(1e-6, len(sub(p, this.eye)))) - 5
+        if (m < 2.2 || s.id === selected) { put(s.id, starName(s, this.data.con), p, { priority: 40 - m, alpha: Math.min(0.85, 0.35 + (2.4 - m) * 0.3) }); n++ }
+      }
+    }
+    if (o.deepSkyNames && o.deepSky) for (const d of this.data.deep) {
+      if (!d.distPc || !(d.name || d.messier)) continue
+      const { at, radius } = placeOf(d), gap = len(sub(at, this.eye)), px = (radius / gap) * ppr
+      const m = (d.mag ?? 9) + 5 * Math.log10(gap / d.distPc)
+      if (px < 5 && m > (d.kind === 'galaxy' ? 9.2 : 5.2)) continue
+      put(d.id, deepName(d), at, { priority: 30 - m + Math.min(20, px / 10), tint: 'ice', dot: px < 3, r: Math.min(60, Math.max(4, px * 0.5)), alpha: 0.8 })
+    }
+    if (selected && !out.some((m) => m.id === selected)) {
+      const p = this.position(selected), s = this.data.star.get(selected), d = this.data.deepById.get(selected)
+      if (p && (s || d)) put(selected, s ? starName(s, this.data.con) : deepName(d!), p, { priority: 1e9 })
+    }
+    if (o.rings3d) {
+      const decade = Math.log10(far * LY)
+      for (let k = 0; k <= 8; k++) {
+        const alpha = Math.max(0, 1 - Math.abs(decade - 0.25 - k) / 1.4)
+        if (alpha < 0.15) continue
+        const q = project(this.rel(scale(this.right, 10 ** k / LY)))
+        if (q) out.push({ id: `guide:ring${k}`, text: k >= 6 ? `${10 ** (k - 6)} million light-years` : `${(10 ** k).toLocaleString('en')} light-year${k ? 's' : ''}`, x: q.x, y: q.y, r: 0, color: '#9cc7da', priority: 1e5, alpha: alpha * 0.75, selected: false, dot: false, passive: true, tint: 'ice', anchor: 'below', size: 12 })
+      }
+    }
+    return out
+  }
+
+  pick(x: number, y: number, reach: number, project: (rel: Vec3) => { x: number; y: number } | null, ppr: number): string | null {
+    let best: string | null = null, score = Infinity
+    const test = (id: string, p: Vec3, weight: number, r: number) => { const q = project(this.rel(p)); if (!q) return; const d = Math.hypot(q.x - x, q.y - y); if (d < Math.max(reach, r) && d + weight < score) { best = id; score = d + weight } }
+    test('sun', [0, 0, 0], -5, 0)
+    for (let i = 0; i < this.at.length; i++) { const p = this.at[i]; if (!p) continue; const m = this.abs[i] + 5 * Math.log10(Math.max(1e-6, len(sub(p, this.eye)))) - 5; if (m < 6.5) test(this.data.stars[i].id, p, m * 1.5, 0) }
+    for (const d of this.data.deep) if (d.distPc) { const { at, radius } = placeOf(d); test(d.id, at, 9, Math.min(60, (radius / len(sub(at, this.eye))) * ppr * 0.5)) }
+    return best
+  }
+}

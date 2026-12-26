@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { type Catalogue, loadCatalogue } from '../data/catalogue.ts'
+import { type SkyData, loadSkyData, skyData } from '../data/skydata.ts'
 import { type Entry, buildIndex } from '../data/search.ts'
 
 export function useCatalogue(): Catalogue | null {
@@ -8,8 +9,15 @@ export function useCatalogue(): Catalogue | null {
   return c
 }
 
-let cached: { c: Catalogue | null; index: Entry[] } | null = null
+export function useSky(): SkyData | null {
+  const [s, set] = useState(skyData)
+  useEffect(() => { let live = true; void loadSkyData().then((x) => { if (live) set(x) }, () => undefined); return () => { live = false } }, [])
+  return s
+}
+
+let cached: { c: Catalogue | null; s: SkyData | null; index: Entry[] } | null = null
 export function useIndex(): Entry[] {
   const c = useCatalogue()
-  return useMemo(() => { if (!cached || cached.c !== c) cached = { c, index: buildIndex(c) }; return cached.index }, [c])
+  const s = useSky()
+  return useMemo(() => { if (!cached || cached.c !== c || cached.s !== s) cached = { c, s, index: buildIndex(c, s) }; return cached.index }, [c, s])
 }

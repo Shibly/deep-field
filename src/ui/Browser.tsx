@@ -10,7 +10,7 @@ import { num } from './format.ts'
 import { PHONE } from './parts.tsx'
 import { useCatalogue } from './useCatalogue.ts'
 
-interface Item { id: string; name: string; color?: string; size?: string; children?: Item[] }
+export interface Item { id: string; name: string; color?: string; size?: string; children?: Item[] }
 
 const go = (id: string) => { engine()?.goTo(id); useStore.setState({ rightOpen: true, ...(matchMedia(PHONE).matches && { leftOpen: false }) }) }
 const pick = (kind: string) => CORE_BODIES.filter((b) => b.kind === kind)
@@ -55,7 +55,7 @@ function LongList({ items, depth = 0 }: { items: Item[]; depth?: number }) {
   )
 }
 
-function Group({ title, items, open: start = false, empty }: { title: string; items: Item[]; open?: boolean; empty?: string }) {
+export function Group({ title, items, open: start = false, empty }: { title: string; items: Item[]; open?: boolean; empty?: string }) {
   const [open, setOpen] = useState(start)
   return (
     <section>

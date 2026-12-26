@@ -14,6 +14,11 @@ const PICKS: Record<string, string[]> = {
   dione: ['PIA07748'], rhea: ['PIA07763'], iapetus: ['PIA11690'], hyperion: ['PIA07740'], phoebe: ['PIA06064'], uranus: ['PIA18182', 'PIA00346'], miranda: ['PIA18185'], ariel: ['PIA01534'], umbriel: ['PIA00040'],
   titania: ['PIA00036'], oberon: ['PIA00034'], neptune: ['PIA01492', 'PIA00052'], triton: ['PIA00317'], pluto: ['PIA19857', 'PIA19952'], charon: ['PIA19968'], ceres: ['PIA21078', 'PIA19562'], vesta: ['PIA15678', 'PIA14778'],
   eros: ['PIA02467'], ida: ['PIA00069'], 'tempel-1': ['PIA02142'], pan: ['PIA21436'], prometheus: ['PIA12593'], bennu: ['PIA23555'],
+  'dso:NGC 1952': ['GSFC_20171208_Archive_e002159'], 'dso:NGC 6523': ['GSFC_20171208_Archive_e001955'], 'dso:NGC 6611': ['PIA25433'], 'dso:NGC 6853': ['PIA14417'], 'dso:NGC 224': ['PIA04921', 'PIA08787'], 'dso:NGC 598': ['PIA11970'],
+  'dso:NGC 1976': ['PIA01322'], 'dso:Mel022': ['PIA09263'], 'dso:NGC 5194': ['PIA04230'], 'dso:NGC 6720': ['GSFC_20171208_Archive_e001464'], 'dso:NGC 3031': ['PIA09579'], 'dso:NGC 3034': ['PIA13454'], 'dso:NGC 5236': ['GSFC_20171208_Archive_e001262'],
+  'dso:NGC 4594': ['PIA15226'], 'dso:NGC 4258': ['GSFC_20171208_Archive_e001558'], 'dso:NGC 4486': ['PIA23122'], 'dso:NGC 5139': ['PIA10372'], 'dso:NGC 7293': ['PIA18164'], 'dso:NGC 3372': ['GSFC_20171208_Archive_e002075'],
+  'dso:NGC 2237': ['PIA13126'], 'dso:NGC 6543': ['GSFC_20171208_Archive_e002155'], 'dso:NGC 7000': ['PIA13845'], 'dso:NGC 253': ['PIA13440'], 'dso:NGC 5128': ['PIA04624'], 'dso:NGC 6514': ['PIA07226'], 'dso:NGC 6656': ['PIA04202'], 'dso:NGC 2070': ['PIA23647'],
+  'dso:NGC 104': ['GSFC_20171208_Archive_e000722'], 'dso:IC 434': ['PIA16008'], 'dso:NGC 6618': ['PIA23409'], 'dso:NGC 292': ['PIA13124'],
 }
 /** The archive lists this one without a title. */
 /** Pictures published with a wide blank border. */

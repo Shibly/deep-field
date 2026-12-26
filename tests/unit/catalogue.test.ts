@@ -47,7 +47,7 @@ describe('data validation', () => {
   })
   it('points facts, places, missions and photographs at bodies that exist', () => {
     const ids = new Set([...known, ...small.map((r) => r.id)])
-    for (const id of [...Object.keys(FACTS), ...FEATURES.map((f) => f.body), ...MISSIONS.flatMap((m) => m.targets.map((t) => t.body)), ...Object.keys(images)]) expect(ids, id).toContain(id)
+    for (const id of [...Object.keys(FACTS), ...FEATURES.map((f) => f.body), ...MISSIONS.flatMap((m) => m.targets.map((t) => t.body)), ...Object.keys(images).filter((k) => !k.startsWith('dso:'))]) expect(ids, id).toContain(id)
     for (const m of MISSIONS) if (m.probe) expect(probes[m.probe], m.name).toBeDefined()
     for (const [id, f] of Object.entries(FACTS)) if (f.atmosphere) { const sum = f.atmosphere.gases.reduce((s, [, p]) => s + p, 0); expect(sum, id).toBeGreaterThan(98); expect(sum, id).toBeLessThan(101) }
   })

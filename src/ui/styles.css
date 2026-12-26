@@ -30,6 +30,9 @@ button:disabled { cursor: default; opacity: 0.38; }
 .overlay { pointer-events: none; }
 .loading { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; background: #000; color: var(--color-dust); z-index: 40; transition: opacity 0.9s 0.1s; }
 .loading[data-done='true'] { opacity: 0; pointer-events: none; }
+.veil { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.4s; z-index: 5; }
+.veil[data-on='true'] { opacity: 1; }
+.app[data-mode='deep'] { --bottom: 0px; }
 .failure { position: fixed; inset: 0; display: grid; place-content: center; justify-items: start; gap: 14px; max-width: 46ch; margin: auto; padding: 24px; }
 .failure h1 { font-size: 30px; font-weight: 300; font-stretch: 118%; line-height: 1.15; }
 
@@ -67,8 +70,12 @@ fieldset > legend { font-weight: 600; font-size: 13.5px; margin-bottom: 4px; }
 .search-button:hover { background: rgb(236 234 228 / 0.12); color: var(--color-chalk); }
 .search-button kbd { margin-left: auto; font: inherit; font-size: 12px; opacity: 0.8; }
 
-
-.nav-button { display: flex; align-items: center; gap: 5px; height: 36px; padding: 0 11px; border-radius: 6px; font-size: 14.5px; }
+.modes { display: flex; margin: 0 6px; }
+.modes button { position: relative; height: var(--top); padding: 0 12px; font-size: 14.5px; color: var(--color-dust); white-space: nowrap; }
+.modes button:hover { color: var(--color-chalk); } .modes button[aria-current] { color: var(--color-chalk); }
+.modes button[aria-current]::after { content: ''; position: absolute; left: 12px; right: 12px; bottom: 10px; height: 2px; background: var(--color-sodium); }
+.nav-button { display: flex; align-items: center; gap: 5px; height: 36px; padding: 0 11px; border-radius: 6px; font-size: 14.5px; white-space: nowrap; }
+.nav-button svg { flex: none; }
 .nav-button:hover { background: var(--color-well); } .nav-button[aria-selected='true'], .nav-button[aria-expanded='true'] { color: var(--color-sodium); }
 
 /* Side panels sit flush against the window like the frame of an instrument. */
@@ -115,6 +122,18 @@ fieldset > legend { font-weight: 600; font-size: 13.5px; margin-bottom: 4px; }
 .tree-toggle { display: flex; align-items: center; justify-content: flex-end; gap: 3px; min-width: 44px; height: 28px; font-size: 12px; color: var(--color-dust); }
 .tree-toggle:hover { color: var(--color-chalk); }
 .long { overflow-y: auto; }
+
+/* Night sky */
+.sun-times { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center; padding: 14px 16px 6px; }
+.clock { font-size: 27px; font-weight: 320; font-stretch: 114%; line-height: 1.1; } .clock small { display: block; margin-top: 4px; font-size: 12.5px; font-weight: 400; font-stretch: 100%; color: var(--color-dust); }
+.sun-times dl { font-size: 13px; line-height: 1.55; } .sun-times dl div { display: flex; justify-content: space-between; gap: 10px; } .sun-times dt { color: var(--color-dust); white-space: nowrap; }
+.sky-tools { grid-template-columns: 1fr; gap: 4px; }
+.check { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; cursor: pointer; } .check input { width: 16px; height: 16px; accent-color: var(--color-chalk); }
+.scale-button svg { flex: none; } button.scale-button { max-width: 190px; }
+.compass { display: block; width: 52px; height: 52px; padding: 3px; border-radius: 50%; background: var(--color-glass); border: 1px solid var(--color-line); } .compass:hover { border-color: rgb(236 234 228 / 0.35); }
+.facing { display: grid; gap: 12px; } .facing small { display: block; font-size: 12.5px; color: var(--color-dust); } .facing > div { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .facing .wide { grid-column: 1 / -1; }
+.place { display: grid; gap: 10px; } .place form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; } .place [aria-invalid='true'] { border-color: var(--color-alarm); }
+.cities { margin-top: 4px; } .cities button { display: flex; justify-content: space-between; gap: 12px; width: 100%; min-height: 34px; align-items: center; padding: 0 10px; border-radius: 5px; text-align: left; } .cities button:hover { background: var(--color-well); } .cities small { font-size: 12.5px; color: var(--color-dust); }
 
 /* Details */
 .panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 18px 12px 12px 20px; }
@@ -224,6 +243,7 @@ fieldset > legend { font-weight: 600; font-size: 13.5px; margin-bottom: 4px; }
 .photo { background: #000; } .photo img { max-width: min(1000px, calc(100vw - 26px)); max-height: calc(100dvh - 110px); width: auto; height: auto; margin: auto; } .photo footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 10px 10px 10px 18px; } .photo b { display: block; font-weight: 560; } .photo small { color: var(--color-dust); font-size: 12.5px; }
 
 @media (max-width: 1100px) {
+  .brand span { display: none; } .modes button { padding: 0 9px; } .modes button[aria-current]::after { left: 9px; right: 9px; } .search-button { width: 110px; }
   .time-controls { gap: 6px; } .date time { font-size: 19px; }
 }
 @media (max-width: 767px) {

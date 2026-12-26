@@ -3,6 +3,7 @@ import { type Catalogue, CLASS_NAMES, PROBE_NAMES } from './catalogue.ts'
 import { typeOf } from './derive.ts'
 import { FEATURES } from './features.ts'
 import { MISSIONS } from './missions.ts'
+import { type SkyData, codeName, deepName, kindName, starDesignation, starName } from './skydata.ts'
 
 export interface Entry { id: string; name: string; detail: string; group: string; keys: string; weight: number }
 
@@ -12,11 +13,20 @@ const nameOf = (id: string) => CORE_BODIES.find((b) => b.id === id)?.name ?? id
 
 const entry = (id: string, name: string, detail: string, group: string, weight: number, extra = ''): Entry => ({ id, name, detail, group, weight, keys: plain(`${name} ${extra}`) })
 
-export function buildIndex(c: Catalogue | null): Entry[] {
+export function buildIndex(c: Catalogue | null, sky: SkyData | null = null): Entry[] {
   const out: Entry[] = CORE_BODIES.map((b) => entry(b.id, b.name, b.parent ? `Moon of ${nameOf(b.parent)}` : typeOf(b), GROUPS[b.kind], b.kind === 'star' || b.kind === 'planet' ? 10 : b.kind === 'dwarf' ? 8 : 6, b.designation))
   out.push(entry('saturn-rings', 'Saturn’s rings', 'Fly among the ice', 'Planets', 7))
   for (const f of FEATURES) out.push(entry(f.id, f.name, `${f.kind} on ${f.body === 'moon' ? 'the Moon' : nameOf(f.body)}`, 'Places', 6))
   for (const m of MISSIONS) out.push(entry(m.probe ?? `mission:${m.id}`, m.name, `${m.agency}, ${m.launched.slice(0, 4)}`, 'Missions', 5, m.targets.map((t) => t.body).join(' ')))
+  if (sky) {
+    out.push(entry('dso:galaxy', 'Milky Way', 'Our galaxy, from outside', 'Galaxies', 8))
+    for (const k of sky.constellations) out.push(entry(`con:${k.id}`, k.name, `Constellation, ${k.en}`, 'Constellations', 6, k.en))
+    for (const s of sky.stars) {
+      if (!s.name && (s.mag > 5 || !starDesignation(s, sky.con))) continue
+      out.push(entry(s.id, starName(s, sky.con), `Star in ${sky.con.get(s.con)?.name ?? s.con}`, 'Stars', s.name ? 5 - Math.max(0, s.mag) * 0.4 : 1, `${s.name ? starDesignation(s, sky.con) : ''} ${s.hip ? `hip ${s.hip}` : ''}`))
+    }
+    for (const d of sky.deep) out.push(entry(d.id, deepName(d), `${kindName(d)}${d.messier && d.name ? `, Messier ${d.messier}` : d.name ? `, ${codeName(d)}` : ''}`, 'Deep sky', d.name ? 5 : d.messier ? 4 : 0, `${codeName(d)} ${d.code} ${d.messier ? `messier ${d.messier} m${d.messier} m ${d.messier}` : ''} ${d.aliases.join(' ')}`))
+  }
   if (c) {
     const have = new Set(out.map((e) => e.id))
     for (const id of Object.keys(c.probes)) if (!have.has(id)) out.push(entry(id, PROBE_NAMES[id], 'Spacecraft', 'Missions', 5))

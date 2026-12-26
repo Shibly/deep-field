@@ -15,11 +15,12 @@ export interface Mark {
   sub?: string
   anchor?: 'below' | 'right' | 'center'
   size?: number
+  tint?: 'ice'
   /** Text only: it cannot be clicked. */
   passive?: boolean
 }
 
-const CHALK = '236,234,228', SODIUM = '240,179,91'
+const CHALK = '236,234,228', ICE = '156,199,218', SODIUM = '240,179,91'
 const FONT = '"Archivo Variable", system-ui, sans-serif'
 
 export class Overlay {
@@ -81,7 +82,7 @@ export class Overlay {
       this.boxes.push(box)
       g.globalAlpha = m.alpha * (m.id === hovered || m.selected ? 1 : 0.8)
       g.shadowColor = 'rgba(0,0,0,.9)'; g.shadowBlur = 5
-      g.fillStyle = m.selected ? `rgb(${SODIUM})` : `rgb(${CHALK})`
+      g.fillStyle = `rgb(${m.selected ? SODIUM : m.tint ? ICE : CHALK})`
       g.fillText(m.text, x, y)
       if (m.sub) {
         g.font = `400 ${size - 2}px ${FONT}`

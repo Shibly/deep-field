@@ -216,6 +216,12 @@ export class CameraRig {
       }
     }
 
+    this.frame(dt, width, height)
+  }
+
+  /** Aspect ratio and picture centre, shared by every mode. */
+  frame(dt: number, width: number, height: number) {
+    const cam = this.camera
     // Panning and panel insets shift the image plane, which keeps the target's perspective undistorted.
     const k = 1 - Math.exp(-7 * dt)
     this.insetNow.x += (this.inset.x - this.insetNow.x) * k

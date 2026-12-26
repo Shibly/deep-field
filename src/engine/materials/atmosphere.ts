@@ -9,16 +9,17 @@ export interface AtmosphereMaterial {
   outside: MeshBasicNodeMaterial
   inside: MeshBasicNodeMaterial
   /** Camera and Sun in the body's own unit-sphere space, computed in double precision. */
-  uniforms: { eye: { value: Vector3 }; sun: { value: Vector3 }; strength: { value: number }; dust: { value: number } }
+  uniforms: { eye: { value: Vector3 }; sun: { value: Vector3 }; strength: { value: number }; dust: { value: number }; gain: { value: number }; ambient: { value: Vector3 } }
 }
 
 /**
  * Single scattering through an exponential atmosphere, integrated along the view ray. Sunlight's path
  * uses an analytic Chapman function, so one short loop gives blue limbs, red terminators and a
- * darkening shadow. Multiple scattering is not modelled; twilight is slightly too dark as a result.
+ * darkening shadow. Multiple scattering is not modelled; `ambient` can stand in for it where it matters,
+ * as in twilight seen from the ground.
  */
 export function createAtmosphereMaterial(a: AtmosphereLook, steps: number): AtmosphereMaterial {
-  const u = { eye: t.uniform(new Vector3(0, 0, 3)), sun: t.uniform(new Vector3(1, 0, 0)), strength: t.uniform(1), dust: t.uniform(1) } as N
+  const u = { eye: t.uniform(new Vector3(0, 0, 3)), sun: t.uniform(new Vector3(1, 0, 0)), strength: t.uniform(1), dust: t.uniform(1), gain: t.uniform(1), ambient: t.uniform(new Vector3()) } as N
   const top = 1 + a.height
   const br = t.vec3(...a.rayleigh).div(a.hr)
   const bm = t.vec3(...a.mie).div(a.hm).mul(u.dust)
@@ -58,7 +59,7 @@ export function createAtmosphereMaterial(a: AtmosphereLook, steps: number): Atmo
     })
     const through = t.exp(depth.negate())
     const alpha = t.float(1).sub(through.dot(t.vec3(0.3333)))
-    return t.vec4(sum.mul(6.6 * (a.boost ?? 1)).mul(u.strength), alpha.mul(u.strength))
+    return t.vec4(sum.mul(6.6 * (a.boost ?? 1)).mul(u.strength).mul(u.gain).add(u.ambient.mul(alpha).mul(t.mix(t.vec3(1), through, 0.75))), alpha.mul(u.strength))
   })()
 
   const make = (inside: boolean) => {

@@ -1,5 +1,5 @@
 import { type ReactNode, useDeferredValue, useMemo, useState } from 'react'
-import { Flame, Layers2, LocateFixed, Orbit, Rocket, Ruler, Scale, Tornado } from 'lucide-react'
+import { Eye, Flame, Layers2, LocateFixed, Orbit, Rocket, Ruler, Scale, Tornado } from 'lucide-react'
 import { CORE_BODIES } from '../data/bodies.ts'
 import { type Group, type Line, describe } from '../data/describe.ts'
 import { typeOf } from '../data/derive.ts'
@@ -7,13 +7,15 @@ import { FACTS, type Facts } from '../data/facts.ts'
 import { FEATURES, featuresOf } from '../data/features.ts'
 import images from '../data/generated/images.json' with { type: 'json' }
 import textures from '../data/generated/textures.json' with { type: 'json' }
+import { GROUNDS } from '../data/grounds.ts'
 import { MISSIONS, type Mission, missionsTo } from '../data/missions.ts'
 import { plain } from '../data/search.ts'
 import type { Body } from '../data/types.ts'
-import { type Lenses, useStore } from '../state/store.ts'
+import { type Lenses, usePick, useStore } from '../state/store.ts'
 import { engine } from './engineRef.ts'
 import { celsius, isoMs, isoText, num } from './format.ts'
 import { CloseButton, Modal, Section } from './parts.tsx'
+import { SkyPanel, Views, useBodySky } from './SkyPanels.tsx'
 import { useCatalogue } from './useCatalogue.ts'
 
 const IMAGES = images as Record<string, { id: string; title: string; credit: string; w: number; h: number }[]>
@@ -22,7 +24,7 @@ const src = (id: string) => `${import.meta.env.BASE_URL}images/${id}.webp`
 const go = (id: string) => engine()?.goTo(id)
 const TAG = { measured: '', estimated: 'estimated', modelled: 'from a model' }
 
-function Lines({ lines }: { lines: Line[] }) {
+export function Lines({ lines }: { lines: Line[] }) {
   return (
     <dl className="lines">
       {lines.map((l) => (
@@ -35,7 +37,7 @@ function Lines({ lines }: { lines: Line[] }) {
   )
 }
 
-function Gallery({ id }: { id: string }) {
+export function Gallery({ id }: { id: string }) {
   const list = IMAGES[id] ?? []
   const [open, setOpen] = useState<number | null>(null)
   if (!list.length) return null
@@ -92,7 +94,7 @@ function Lens({ id }: { id: string }) {
 
 /** Actions that work for any body. */
 function Tools({ id, orbit }: { id: string; orbit: boolean }) {
-  const { settings, setSetting, compare, set } = useStore()
+  const { settings, setSetting, compare, set } = usePick('settings', 'setSetting', 'compare', 'set')
   return (
     <div className="tools">
       <button type="button" className="button" onClick={() => set({ measure: { a: id, b: null }, event: null })}><Ruler size={16} strokeWidth={1.6} aria-hidden />Measure</button>
@@ -102,7 +104,7 @@ function Tools({ id, orbit }: { id: string; orbit: boolean }) {
   )
 }
 
-const Links = ({ items }: { items: { id: string; name: string; note?: string }[] }) => (
+export const Links = ({ items }: { items: { id: string; name: string; note?: string }[] }) => (
   <ul className="links">{items.map((i) => <li key={i.id}><button type="button" onClick={() => go(i.id)}><span>{i.name}</span>{i.note && <small>{i.note}</small>}</button></li>)}</ul>
 )
 
@@ -132,39 +134,45 @@ function BodyPanel({ id, place }: { id: string; place?: string }) {
   const quick = useDeferredValue(query)
   const e = engine(), s = e?.world.states.get(id)
   const f = FACTS[id] as Facts | undefined
+  const mode = useStore((s) => s.mode)
+  const inSky = useBodySky(id)
   const missions = useMemo(() => missionsTo(id), [id])
   const moons = useMemo(() => {
     const known = CORE_BODIES.filter((b) => b.parent === id).sort((a, b) => b.radii[0] - a.radii[0])
     return { known, more: (c?.moons ?? []).filter((m) => m.parent === id && !known.some((k) => k.id === m.id)) }
   }, [id, c])
   if (!e || !s) return null
-  const b = s.body
+  const b = s.body, hidden = s.hidden
   const d = describe(e.world, s, nowMs)
   const feature = FEATURES.find((x) => x.id === place)
   const places = featuresOf(id)
   const probe = MISSIONS.find((m) => m.probe === id)
-  const groups = [d.live, d.physical, ...(d.orbit ? [d.orbit] : [])]
+  const groups = [d.live, ...(inSky ? [inSky] : []), d.physical, ...(d.orbit ? [d.orbit] : [])]
+  const skySection = inSky && !hidden && id !== 'saturn-rings' && <Section key={mode} title={inSky.title} open={mode === 'sky'}><Lines lines={inSky.lines} />{inSky.note && <p className="note">{inSky.note}</p>}</Section>
   const text = [...(f ? [{ title: '', body: f.intro }, ...f.facts.map((x) => ({ title: 'Facts', body: x })), ...(f.formation ? [{ title: 'Formation', body: f.formation }] : []), ...(f.habitability ? [{ title: 'Life', body: f.habitability }] : []), ...(f.history ?? []).map(([w, x]) => ({ title: 'History', body: `${w}: ${x}` }))] : []), ...places.map((p) => ({ title: 'Places', body: `${p.name}: ${p.note}` })), ...missions.map((m) => ({ title: 'Missions', body: `${m.name} (${m.launched.slice(0, 4)}): ${m.note}` }))]
   const siblings = b.parent ? CORE_BODIES.filter((x) => x.parent === b.parent && x.id !== id).sort((x, y) => y.radii[0] - x.radii[0]).slice(0, 6) : []
   const caveat = [f?.caveat, mapNote(b)].filter(Boolean).join(' ')
   const sources = [...new Set(groups.flatMap((g) => g.lines.map((l) => l.source)).filter((x): x is string => !!x))]
-  const hidden = s.hidden
   return (
     <>
       <PanelHead title={feature?.name ?? b.name} type={feature ? <>{feature.kind} on <button type="button" onClick={() => go(id)}>{id === 'moon' ? 'the Moon' : b.name}</button></> : <>{typeOf(b)}{s.parent && id !== 'saturn-rings' && <> orbiting <button type="button" onClick={() => go(s.parent!.body.id)}>{s.parent.body.name}</button></>}</>} />
       <div className="scroll" key={id}>
         <div className="intro">
           {feature ? <p className="lead">{feature.note}</p> : f ? <p className="lead">{f.intro}</p> : probe ? <p className="lead">{probe.note}</p> : <p className="lead">{plainIntro(b)}</p>}
-          {focus !== id && !hidden && <button type="button" className="button wide primary" onClick={() => go(place ?? id)}><LocateFixed size={16} strokeWidth={1.6} aria-hidden />Go to {b.name}</button>}
+          {mode === 'solar' && focus !== id && !hidden && <button type="button" className="button wide primary" onClick={() => go(place ?? id)}><LocateFixed size={16} strokeWidth={1.6} aria-hidden />Go to {b.name}</button>}
           {hidden && <p className="note">Not launched yet on this date. <button type="button" className="link" onClick={() => { const m = probe ?? MISSIONS[0]; e.clock.glide(isoMs(m.targets[0]?.when ?? m.launched)) }}>Go to its first encounter</button></p>}
-          {!feature && !hidden && <Tools id={id} orbit={!!d.orbit} />}
+          {feature && GROUNDS.includes(id) && <button type="button" className="button wide" onClick={() => { useStore.setState({ place: { body: id, lat: feature.lat, lon: feature.lon, name: feature.name } }); void e.travel('sky') }}><Eye size={16} strokeWidth={1.6} aria-hidden />Look at the sky from here</button>}
+          {!feature && !hidden && inSky && id !== 'saturn-rings' && <Views id={id} />}
+          {!feature && !hidden && mode === 'solar' && <Tools id={id} orbit={!!d.orbit} />}
           {!feature && <Lens id={id} />}
           {!feature && <Gallery id={id} />}
           <input type="search" className="panel-filter" value={query} onChange={(ev) => setQuery(ev.target.value)} placeholder={`Find in ${b.name}`} aria-label={`Find in ${b.name}`} />
         </div>
         {quick.trim() ? <Filtered groups={groups} text={text} query={quick.trim()} /> : (
           <>
+            {mode === 'sky' && skySection}
             {!hidden && <Section title={d.live.title} open><Lines lines={d.live.lines} />{d.live.note && <p className="note">{d.live.note}</p>}</Section>}
+            {mode !== 'sky' && skySection}
             {d.physical.lines.length > 0 && <Section title={d.physical.title} open><Lines lines={d.physical.lines} /></Section>}
             {f?.atmosphere && <Section title="Atmosphere"><Air a={f.atmosphere} /></Section>}
             {d.orbit && <Section title={d.orbit.title}><Lines lines={d.orbit.lines} /><p className="note">{d.orbit.note}</p></Section>}
@@ -216,7 +224,7 @@ function MissionBody({ m }: { m: Mission }) {
   )
 }
 
-function PanelHead({ title, type }: { title: string; type: ReactNode }) {
+export function PanelHead({ title, type }: { title: string; type: ReactNode }) {
   return (
     <header className="panel-head">
       <div><h2>{title}</h2><p>{type}</p></div>
@@ -232,6 +240,7 @@ export function InfoPanel() {
     const m = MISSIONS.find((x) => `mission:${x.id}` === selected)
     return m ? <><PanelHead title={m.name} type={<><Rocket size={13} aria-hidden className="mr-1 inline" />Mission</>} /><div className="scroll"><div className="intro"><p className="lead">{m.note}</p></div><div className="px-5 pb-6"><MissionBody m={m} /></div></div></> : null
   }
+  if (/^(star|dso|con):/.test(selected)) return <SkyPanel id={selected} />
   const [id] = selected.split('/')
   return <BodyPanel key={id} id={id} place={selected.includes('/') ? selected : undefined} />
 }

@@ -6,7 +6,7 @@ import { FACTS } from '../data/facts.ts'
 import type { Body } from '../data/types.ts'
 import { currentOrbit } from '../engine/orbits.ts'
 import { AU, DEG, cross } from '../ephemeris/vec.ts'
-import { useStore } from '../state/store.ts'
+import { usePick } from '../state/store.ts'
 import { BodyPicker } from './BodyPicker.tsx'
 import { engine } from './engineRef.ts'
 import { celsius, degrees, duration, num } from './format.ts'
@@ -60,7 +60,7 @@ function Lineup({ bodies, tilts }: { bodies: Body[]; tilts: number[] }) {
 }
 
 export function CompareDialog() {
-  const { compare, set } = useStore()
+  const { compare, set } = usePick('compare', 'set')
   const c = useCatalogue()
   const e = engine()!
   const nowMs = useMemo(() => e.clock.ms, [e])

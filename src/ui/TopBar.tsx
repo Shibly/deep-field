@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { CalendarDays, ChevronDown, PanelLeft, PanelRight, Ruler, Scale, Search, Settings } from 'lucide-react'
-import { type LeftTab, useStore } from '../state/store.ts'
+import { type LeftTab, type Mode, usePick, useStore } from '../state/store.ts'
 import { engine } from './engineRef.ts'
 import { IconButton, PHONE, Popover, useMedia } from './parts.tsx'
 
@@ -13,12 +14,13 @@ export function Logo() {
 
 /** Things to do, as opposed to things to look at. */
 function Explore({ phone }: { phone: boolean }) {
-  const { selected, set } = useStore()
+  const { selected, set } = usePick('selected', 'set')
   const open = (leftTab: LeftTab) => set({ leftTab, leftOpen: true, ...(phone && { rightOpen: false }) })
+  const measure = () => set({ measure: { a: selected && !/[:/]/.test(selected) ? selected : 'earth', b: null }, event: null, ...(phone && { leftOpen: false, rightOpen: false }) })
   const items = [
     { icon: CalendarDays, name: 'Eclipses and other events', run: () => open('events') },
     { icon: Scale, name: 'Compare worlds', run: () => set({ dialog: 'compare' }) },
-    { icon: Ruler, name: 'Measure a distance', run: () => set({ measure: { a: selected && !/[:/]/.test(selected) ? selected : 'earth', b: null }, event: null, ...(phone && { leftOpen: false, rightOpen: false }) }) },
+    { icon: Ruler, name: 'Measure a distance', run: () => { if (useStore.getState().mode !== 'solar') void engine()?.travel('solar').then(() => measure()); else measure() } },
   ]
   return (
     <Popover label="Explore" align="start" drop="down" className="w-72" button={(p) => <button type="button" className="nav-button" {...p}>Explore<ChevronDown size={15} strokeWidth={1.8} aria-hidden /></button>}>
@@ -27,13 +29,28 @@ function Explore({ phone }: { phone: boolean }) {
   )
 }
 
+const MODES: [Mode, string][] = [['solar', 'Solar System'], ['sky', 'Planetarium'], ['deep', 'Deep Space']]
+function Modes({ phone }: { phone: boolean }) {
+  const { mode, travelling } = usePick('mode', 'travelling')
+  const [wanted, setWanted] = useState<Mode | null>(null)
+  const now = travelling && wanted ? wanted : mode
+  const go = (m: Mode) => { setWanted(m); void engine()?.travel(m) }
+  if (phone) return (
+    <Popover label="View" align="start" drop="down" button={(p) => <button type="button" className="nav-button" {...p}>{MODES.find((m) => m[0] === now)![1]}<ChevronDown size={15} strokeWidth={1.8} aria-hidden /></button>}>
+      {(close) => <ul className="menu">{MODES.map(([m, name]) => <li key={m}><button type="button" aria-current={now === m} onClick={() => { close(); go(m) }}>{name}</button></li>)}</ul>}
+    </Popover>
+  )
+  return <nav className="modes" aria-label="View">{MODES.map(([m, name]) => <button key={m} type="button" aria-current={now === m ? 'page' : undefined} onClick={() => go(m)}>{name}</button>)}</nav>
+}
+
 export function TopBar() {
-  const { leftOpen, rightOpen, selected, set } = useStore()
+  const { leftOpen, rightOpen, selected, set } = usePick('leftOpen', 'rightOpen', 'selected', 'set')
   const phone = useMedia(PHONE)
   return (
     <header className="topbar">
       <IconButton icon={PanelLeft} label={leftOpen ? 'Hide objects' : 'Show objects'} active={leftOpen} onClick={() => set({ leftOpen: !leftOpen, ...(phone && { rightOpen: false }) })} />
       <button type="button" className="brand" onClick={() => engine()?.overview()} title="Whole Solar System (Home)"><Logo /><span>Meridian</span></button>
+      <Modes phone={phone} />
       <Explore phone={phone} />
       <div className="flex-1" />
       <button type="button" className="search-button" onClick={() => set({ dialog: 'search' })}><Search size={16} strokeWidth={1.7} aria-hidden /><span>Search</span><kbd>/</kbd></button>

@@ -4,14 +4,16 @@ import { CORE_BODIES } from '../data/bodies.ts'
 import { type Catalogue, loadCatalogue, minorMoonBody, probeBody, smallBody } from '../data/catalogue.ts'
 import { FEATURES, type Feature, featuresOf } from '../data/features.ts'
 import type { Body } from '../data/types.ts'
+import { GALAXY_ID, loadSkyData, skyData, skyDirection } from '../data/skydata.ts'
 import type { SkyEvent } from '../ephemeris/events.ts'
 import { heliocentricPosition, relativePosition } from '../ephemeris/system.ts'
 import { AU, DEG, type Vec3, add, dot, len, norm, scale, sub } from '../ephemeris/vec.ts'
-import { type AppState, type Quality, useStore } from '../state/store.ts'
+import { type AppState, type Mode, type Place, type Quality, useStore } from '../state/store.ts'
 import { distance, km } from '../ui/format.ts'
 import { BodyView, type ViewOptions } from './bodyView.ts'
 import { CameraRig, type ViewPose } from './camera.ts'
 import { Clock } from './clock.ts'
+import { DeepSpace } from './deepSpace.ts'
 import { SmallCloud } from './cloud.ts'
 import { CometView } from './comet.ts'
 import { RING_POINT, RingField, ringPoint } from './ringField.ts'
@@ -21,6 +23,7 @@ import { LineBatch, type PointBatch } from './lines.ts'
 import { OrbitPath } from './orbits.ts'
 import { Guides } from './guides.ts'
 import { type Mark, Overlay } from './overlay.ts'
+import { Planetarium, figureLines } from './planetarium.ts'
 import { FrameGovernor, TIERS, type Tier, guessTier } from './quality.ts'
 import { SCALES, type ScaleMode, type ScaleParams, drawnDistance, drawnRadius, mixScale } from './scale.ts'
 import { MAX_OCCLUDERS, type N, t } from './shading.ts'
@@ -93,6 +96,14 @@ export class Engine {
   private guests: string[] = []
   private lastMs = 0
   private readonly guides = new Guides()
+  planetarium: Planetarium | null = null
+  deep: DeepSpace | null = null
+  /** What is drawn now. The store's mode changes with it. */
+  mode: Mode = 'solar'
+  private home: ViewPose | null = null
+  private figures: ReturnType<typeof figureLines> | null = null
+  private journey = 0
+  private waits: { until: number; done: () => void }[] = []
   /** Date at which a replay stops by itself. */
   private until: { ms: number; rate: number } | null = null
 
@@ -151,6 +162,25 @@ export class Engine {
     if (small) { sky.setMap(small); this.scene.add(sky.milkyWay) }
     if (this.tier.faintStars) { const f = await sky.loadFaint().catch(() => null); if (f) this.scene.add(f.mesh) }
     if (this.tier.maxTexture >= 4096) { const big = await this.textures.request('milky-way', 4096); if (big) sky.setMap(big) }
+  }
+
+  /** Builds the planetarium the first time someone looks up. */
+  private async needPlanetarium(): Promise<Planetarium | null> {
+    if (this.planetarium) return this.planetarium
+    const data = await loadSkyData().catch(() => null)
+    if (!data || !this.sky || this.planetarium) return this.planetarium
+    const p = (this.planetarium = new Planetarium(this.world, this.sky, data, this.tier.airSteps, this.logDepth))
+    for (const m of p.meshes) { m.visible = false; this.scene.add(m) }
+    return p
+  }
+
+  private async needDeep(): Promise<DeepSpace | null> {
+    if (this.deep) return this.deep
+    const data = await loadSkyData().catch(() => null)
+    if (!data || !this.sky || this.deep) return this.deep
+    const d = (this.deep = new DeepSpace(data, this.sky, this.tier.faintStars))
+    for (const m of d.meshes) { m.visible = false; this.scene.add(m) }
+    return d
   }
 
   private async loadSmall() {
@@ -230,7 +260,8 @@ export class Engine {
   }
 
   private onState(s: AppState, p: AppState) {
-    if (s.scale !== p.scale) this.setScale(s.scale)
+    if (s.scale !== p.scale && this.mode === 'solar') this.setScale(s.scale)
+    if (s.place !== p.place && this.planetarium && this.mode === 'sky') this.standAt(s.place)
     if (s.quality !== p.quality) this.setQuality(s.quality === 'auto' ? guessTier(s.renderer === 'WebGPU') : s.quality)
     if (s.settings.bloom !== p.settings.bloom) this.buildPipeline()
     if (s.playing !== p.playing) this.clock.playing = s.playing
@@ -276,6 +307,8 @@ export class Engine {
   // Navigation -------------------------------------------------------------------------------------
 
   overview(seconds = 2.6) {
+    if (this.mode === 'sky') { const s = useStore.getState().place.lat < 0 ? 0 : 180; this.planetarium?.face(s, 26, 78); return }
+    if (this.mode === 'deep') { this.deep?.goTo('sun', seconds, 40); return }
     const s = this.world.get('sun')
     const reach = drawnDistance(this.scaleParams, 30 * AU) * (this.width < this.height ? 2.5 : 1.55)
     this.rig.up = [0, 0, 1]
@@ -308,6 +341,7 @@ export class Engine {
 
   /** Selects and travels in one step. Places are viewed from above and the view turns with the ground. */
   goTo(id: string, seconds?: number) {
+    if (this.goToSky(id)) return
     this.select(id)
     const place = FEATURES.find((f) => f.id === id)
     if (place) { this.visit(place, seconds); return }
@@ -316,8 +350,127 @@ export class Engine {
     else this.focus(id, {}, seconds)
   }
 
+  /** Handles a destination that belongs to, or is wanted in, the sky and deep-space views. */
+  private goToSky(id: string): boolean {
+    const beyond = /^(star|dso|con):/.test(id)
+    if (this.mode === 'solar' && !beyond) return false
+    if (id === GALAXY_ID) { this.select(id); if (this.mode === 'deep') this.deep!.goTo(id); else void this.travel('deep', id); return true }
+    if (this.mode === 'deep') {
+      if ((beyond || id === 'sun') && this.deep!.goTo(id)) { this.select(id); return true }
+      void this.travel(beyond ? 'sky' : 'solar', id)
+      return true
+    }
+    if (this.mode === 'solar') { void this.travel('sky', id); return true }
+    if (!beyond && !id.includes(':') && !id.includes('/') && id !== RING_POINT) this.activate(id)
+    if (id.startsWith('mission:')) { this.select(id); return true }
+    const p = this.planetarium!
+    if (!p.direction(id) || this.world.states.get(id)?.hidden) { void this.travel('solar', id); return true }
+    this.select(id)
+    p.look(id, p.tracked === id)
+    return true
+  }
+
+  private wait(seconds: number) { return new Promise<void>((done) => { this.waits.push({ until: this.real + (this.rig.reducedMotion ? Math.min(seconds, 0.25) : seconds), done }) }) }
+
+  private standAt(place: Place) {
+    const p = this.planetarium!
+    p.spot = { lat: place.lat, lon: place.lon }
+    p.ground = this.world.states.has(place.body) ? place.body : 'earth'
+    if (p.tracked === p.ground) p.tracked = null
+  }
+
+  /** Swaps what is drawn. The camera work around it hides the seam. */
+  private setMode(mode: Mode) {
+    if (this.mode === 'solar' && mode !== 'solar') this.home ??= this.rig.pose()
+    this.mode = mode
+    this.morph = null
+    // Everything beyond the Solar System view is at true scale.
+    this.scaleParams = SCALES[mode === 'solar' ? useStore.getState().scale : 'scientific']
+    if (mode !== 'solar') for (const s of this.world.list) s.emphasis = 1
+    if (mode === 'sky') this.standAt(useStore.getState().place)
+    this.hovered = null
+    useStore.setState({ mode, flying: false, ...(mode !== 'solar' && { event: null, measure: null }), ...(mode !== 'sky' && { aim: null }) })
+    this.world.update(this.clock.ms, this.scaleParams)
+  }
+
+  /**
+   * Moves between the Solar System, the night sky and deep space. Going down to the ground flies to
+   * the observer's place first; going out to the stars keeps the same line of sight, so the Sun
+   * shrinks to a star with no cut.
+   */
+  async travel(to: Mode, target?: string) {
+    const from = this.mode
+    const trip = ++this.journey
+    const over = () => trip !== this.journey || !this.running
+    if (from === to) { if (target) this.goTo(target); useStore.setState({ travelling: false, veil: false }); return }
+    const { place } = useStore.getState()
+    useStore.setState({ travelling: true, veil: false })
+    const [p, d] = [to === 'sky' || from === 'sky' ? await this.needPlanetarium() : null, to === 'deep' || from === 'deep' ? await this.needDeep() : null]
+    if (over()) return
+    if ((to === 'sky' && !p) || (to === 'deep' && !d)) { useStore.setState({ travelling: false, notice: 'The star catalogue could not be loaded. Check the connection and try again.' }); return }
+    if (this.rig.mode === 'fly') this.rig.leaveFly(this.world)
+    if (target) this.select(target)
+    else { const s = useStore.getState().selected; if (to === 'solar' && s && /^(star|dso|con):/.test(s)) this.select(null) }
+
+    if (from === 'solar' && to === 'deep') {
+      this.home = this.rig.pose()
+      const { yaw } = this.home
+      this.rig.flyTo(this.world, { target: 'sun', yaw, pitch: 0.42, distance: (this.rig.maxDistance * 0.98) / this.world.get('sun').radius }, 1.9)
+      await this.wait(1.7)
+      if (over()) return
+      this.setMode('deep')
+      d!.start(yaw, 0.42, 0.0025)
+      if (!target || !d!.goTo(target, 5)) d!.goTo('sun', 4.6, 40)
+    } else if (from === 'deep' && to === 'solar') {
+      d!.goTo('sun', 2.6, 0.0025)
+      await this.wait(2.5)
+      if (over()) return
+      this.setMode('solar')
+      const { yaw, pitch } = d!.pose
+      this.rig.flyTo(this.world, { target: 'sun', yaw, pitch, distance: (this.rig.maxDistance * 0.98) / this.world.get('sun').radius }, 0)
+      this.comeHome(target)
+    } else {
+      if (from === 'solar') {
+        this.home = this.rig.pose()
+        const body = this.world.states.has(place.body) ? place.body : 'earth'
+        this.rig.flyTo(this.world, { target: body, yaw: place.lon * DEG, pitch: place.lat * DEG, distance: 1.12, locked: true }, 2.2)
+        await this.wait(1.75)
+        if (over()) return
+      }
+      useStore.setState({ veil: true })
+      await this.wait(0.45)
+      if (over()) return
+      this.setMode(to)
+      if (to === 'sky') {
+        this.world.update(this.clock.ms, this.scaleParams)
+        p!.stand()
+        p!.jump(place.lat < 0 ? 0 : 180, 26, 78)
+        if (target && p!.direction(target)) p!.look(target, false, 0.01)
+      } else if (to === 'deep') {
+        d!.start(0.6, 0.4, 40)
+        if (target) d!.goTo(target, 3.6)
+      } else {
+        this.rig.flyTo(this.world, { target: place.body, yaw: place.lon * DEG, pitch: place.lat * DEG, distance: 1.12, locked: true }, 0)
+        this.comeHome(target)
+      }
+      await this.wait(0.12)
+      if (over()) return
+    }
+    useStore.setState({ travelling: false, veil: false })
+  }
+
+  /** Back to where the Solar System was left, or on to a new destination in it. */
+  private comeHome(target?: string) {
+    const pose = this.home
+    this.home = null
+    if (target) this.goTo(target)
+    else if (pose && this.world.states.has(pose.target)) { this.rig.flyTo(this.world, pose, 2.6); useStore.setState({ focus: pose.target }) }
+    else this.overview()
+  }
+
   /** Moves the clock to an event and frames what happens there. */
   showEvent(e: SkyEvent, seconds = 2.8) {
+    if (this.mode !== 'solar') { this.setMode('solar'); this.home = null }
     useStore.setState({ event: e, playing: false, selected: null, measure: null })
     this.until = null
     this.clock.playing = false
@@ -358,7 +511,30 @@ export class Engine {
     useStore.setState({ focus: f.body, flying: false })
   }
 
+  // Hands on the scene ----------------------------------------------------------------------------
+
+  /** Drags the picture by pixels. */
+  turn(dx: number, dy: number) {
+    const x = dx / this.height, y = dy / this.height
+    if (this.mode === 'sky') this.planetarium?.turn(x, y)
+    else if (this.mode === 'deep') this.deep?.turn(x * Math.PI, y * Math.PI)
+    else { const k = Math.PI * (this.rig.mode === 'fly' ? this.rig.camera.fov / 60 : 1); this.rig.rotate(x * k, y * k) }
+  }
+  /** Turns the viewer: right and up are positive. */
+  steer(x: number, y: number) {
+    if (this.mode === 'sky') this.planetarium?.turn(-x * 0.5, y * 0.5)
+    else if (this.mode === 'deep') this.deep?.turn(x, y)
+    else { const k = this.rig.mode === 'fly' ? -1 : 1; this.rig.rotate(x * k, y * k) }
+  }
+  zoom(amount: number) {
+    if (this.mode === 'sky') this.planetarium?.zoom(amount)
+    else if (this.mode === 'deep') this.deep?.zoom(amount)
+    else this.rig.zoom(amount, this.world)
+  }
+  pan(x: number, y: number) { if (this.mode === 'solar') this.rig.panBy(x, y) }
+
   setFlying(on: boolean) {
+    if (this.mode !== 'solar') return
     if (on) this.rig.enterFly(this.world); else this.rig.leaveFly(this.world)
     useStore.setState({ flying: on })
   }
@@ -397,12 +573,22 @@ export class Engine {
     this.clock.tick(dt)
     if (this.until && this.clock.ms >= this.until.ms) { this.until = null; this.clock.playing = false; useStore.setState({ playing: false, rate: 1 }) }
     this.stepScale(dt)
-    this.updateMinors(state)
-    this.emphasise(dt)
+    for (const w of this.waits.filter((x) => this.real >= x.until)) { this.waits.splice(this.waits.indexOf(w), 1); w.done() }
+    if (this.mode === 'solar') { this.updateMinors(state); this.emphasise(dt) }
     this.world.update(this.clock.ms, this.scaleParams, this.clock.ms - this.lastMs)
     this.lastMs = this.clock.ms
     this.input.update(dt)
-    this.rig.update(this.world, dt, this.width, this.height)
+    const sky = this.mode === 'sky' ? this.planetarium! : null, deep = this.mode === 'deep' ? this.deep! : null
+    if (sky) {
+      sky.stand()
+      this.rig.position = sky.eye
+      this.rig.camera.fov = sky.aim(dt, this.rig.reducedMotion, this.rig.camera.quaternion)
+      this.rig.frame(dt, this.width, this.height)
+    } else if (deep) {
+      deep.aim(dt, this.rig.reducedMotion, this.rig.camera.quaternion)
+      this.rig.camera.fov = 45
+      this.rig.frame(dt, this.width, this.height)
+    } else this.rig.update(this.world, dt, this.width, this.height)
     this.rig.setDepthRange(this.nearestSurface(), this.logDepth)
     this.project()
     this.updateBodies(state, now)
@@ -410,10 +596,12 @@ export class Engine {
     this.updateLines(state)
     this.updateSmall(state, dt)
     this.pipeline.render()
-    this.overlay.draw(this.marks(state), this.width, this.height, this.hovered)
+    this.overlay.draw(this.marks(state), this.width, this.height, this.hovered, sky ? (g) => sky.symbols(g, state.settings, this.width, this.height, this.pixelsPerRadian, this.toView) : undefined)
 
     if (now - this.lastPublish > 100) {
       this.lastPublish = now
+      if (sky) useStore.setState({ aim: sky.aimReport() })
+      if (deep && Math.abs(deep.fromSun - state.fromSun) > state.fromSun * 0.002) useStore.setState({ fromSun: deep.fromSun })
       if (state.nowMs !== this.clock.ms || state.playing !== this.clock.playing) useStore.setState({ nowMs: this.clock.ms, playing: this.clock.playing })
       if (!state.ready && this.views.size > 0 && this.textures.pendingCount === 0) useStore.setState({ ready: true })
     }
@@ -423,7 +611,9 @@ export class Engine {
   /** Gap from the camera to the closest drawn surface, scene units. */
   nearestSurface(): number {
     let best = Infinity
+    if (this.mode === 'deep') return 1
     for (const s of this.world.list) {
+      if (this.mode === 'sky' && s.body.id === this.planetarium!.ground) continue
       const ring = s.body.look.ring && useStore.getState().settings.rings ? 0.35 : 1
       best = Math.min(best, (len(sub(s.drawn, this.rig.position)) - s.radius) * ring)
     }
@@ -454,7 +644,8 @@ export class Engine {
   private updateSmall(state: AppState, dt: number) {
     const cloud = this.cloud
     if (cloud) {
-      cloud.update(this.clock.ms, this.scaleParams, this.rig.position, this.renderer.getPixelRatio(), state.settings.smallBodies)
+      cloud.points.mesh.visible = this.mode === 'solar'
+      if (this.mode === 'solar') cloud.update(this.clock.ms, this.scaleParams, this.rig.position, this.renderer.getPixelRatio(), state.settings.smallBodies)
       this.batchFrame(cloud.points)
       // Beside a planet the belt is only backdrop.
       const t = this.world.get(this.rig.target), root = t.parent ?? t
@@ -464,19 +655,21 @@ export class Engine {
       if (s.body.kind !== 'comet') continue
       let c = this.comets.get(s.body.id)
       if (!c) { this.comets.set(s.body.id, (c = new CometView())); this.scene.add(c.group) }
+      c.group.visible = this.mode !== 'deep'
+      if (this.mode === 'deep') continue
       const h = 3_600_000
       const a = relativePosition(s.body, this.clock.ms - h), b = relativePosition(s.body, this.clock.ms + h)
       c.update(s, this.scaleParams, this.rig.position, sub(b, a), this.real)
     }
     const ring = this.world.states.get(RING_POINT)
-    const near = ring && len(sub(ring.drawn, this.rig.position)) < ring.radius * 900
+    const near = ring && this.mode === 'solar' && len(sub(ring.drawn, this.rig.position)) < ring.radius * 900
     if (ring && near) {
       if (!this.ringField) { this.ringField = new RingField(); this.scene.add(this.ringField.mesh) }
       this.ringField.update(ring, this.rig.position, this.clock.ms, scale(ring.pos, -1))
     }
     if (this.ringField) this.ringField.mesh.visible = !!near
     // A place visited at night gets even light, or there would be nothing to see.
-    this.fill += ((state.settings.nightFill || this.rig.locked ? 1 : 0) - this.fill) * (1 - Math.exp(-2.5 * dt))
+    this.fill += ((state.settings.nightFill || (this.rig.locked && this.mode === 'solar') ? 1 : 0) - this.fill) * (1 - Math.exp(-2.5 * dt))
     this.storm += ((state.lenses.storm ? 1 : 0) - this.storm) * (1 - Math.exp(-1.1 * dt))
   }
 
@@ -511,6 +704,7 @@ export class Engine {
     for (const s of this.world.list) {
       const p = this.screen.get(s.body.id)!
       let view = this.views.get(s.body.id)
+      if (this.mode === 'deep' || (this.mode === 'sky' && s.body.id === this.planetarium!.ground)) { if (view) view.group.visible = false; continue }
       if (s.hidden || s.body.kind === 'probe') continue
       const big = p.r > (s.body.minor ? 2.2 : 0.35) || (s.body.look.ring && p.r > 0.1)
       if (!view) {
@@ -538,6 +732,18 @@ export class Engine {
     sky.uniforms.limit.value = 6.6 + 2.2 * Math.log10(45 / this.rig.camera.fov)
     sky.uniforms.gain.value = 0.85
     sky.uniforms.glow.value = 0.2
+    const p = this.planetarium, d = this.deep
+    if (p) {
+      const on = this.mode === 'sky'
+      for (const m of p.meshes) m.visible = on
+      if (on) { p.light(this.clock.ms, o, this.pixelsPerRadian * ratio); for (const b of p.batches) this.batchFrame(b); if (sky.faint) sky.faint.mesh.visible = o.stars && sky.uniforms.limit.value > 5.8 }
+    }
+    if (d) {
+      const on = this.mode === 'deep'
+      if (on && sky.faintData) { const had = d.batches.length; d.loadFaint(); if (d.batches.length > had) this.scene.add(d.batches[had].mesh) }
+      for (const m of d.meshes) m.visible = on
+      if (on) { sky.bright.mesh.visible = false; if (sky.faint) sky.faint.mesh.visible = false; for (const b of d.batches) this.batchFrame(b); d.light(this.pixelsPerRadian * ratio, ratio, o) }
+    }
     for (const b of [sky.bright, sky.faint]) if (b) this.batchFrame(b)
     sky.setYear(1970 + this.clock.ms / 31_556_952_000)
   }
@@ -555,6 +761,11 @@ export class Engine {
     this.batchFrame(batch)
     batch.begin()
     const ratio = this.renderer.getPixelRatio()
+    if (this.mode === 'sky') this.planetarium!.drawLines(batch, o, ratio, state.selected)
+    if (this.mode === 'deep') this.deep!.drawLines(batch, ratio, o)
+    if (this.mode !== 'solar') { batch.end(); return }
+    const heavens = o.figures ? skyData() : null
+    if (heavens) for (const f of (this.figures ??= figureLines(heavens))) batch.add(f.a.x, f.a.y, f.a.z, 0.22, f.b.x, f.b.y, f.b.z, 0.22, 0.32, 0.52, 0.64, 0.35 * ratio)
     const focus = this.world.get(this.rig.target)
     const system = focus.parent ?? focus
     // Planet orbits recede while a planet fills the view.
@@ -592,6 +803,8 @@ export class Engine {
 
   private marks(state: AppState): Mark[] {
     const o = state.settings
+    if (this.mode === 'deep') return this.deep!.marks(o, state.selected, this.toView, this.pixelsPerRadian)
+    if (this.mode === 'sky') return this.planetarium!.marks(o, state.selected, this.toView, this.skyBodies(state))
     const out: Mark[] = []
     const target = this.world.get(this.rig.target), system = target.parent ?? target
     const discs = this.world.list.map((s) => ({ s, p: this.screen.get(s.body.id)! })).filter((d) => d.p.visible && d.p.r > 4)
@@ -624,7 +837,29 @@ export class Engine {
       })
     }
     this.placeMarks(state, out)
+    if (o.figures) for (const c of skyData()?.constellations ?? []) {
+      const p = c.rank <= 2 ? this.toScreen(skyDirection(...c.at)) : null
+      if (p) out.push({ id: `con:${c.id}`, text: c.name, x: p.x, y: p.y, r: 0, color: '#9cc7da', tint: 'ice', alpha: 0.5, selected: false, dot: false, passive: true, priority: -10, size: 12, anchor: 'center' })
+    }
     out.push(...this.guides.marks)
+    return out
+  }
+
+  /** Names for the Sun, Moon and planets as the observer sees them. */
+  private skyBodies(state: AppState): Mark[] {
+    const p = this.planetarium!, o = state.settings, limit = this.sky!.uniforms.limit.value
+    const discs = this.world.list.filter((s) => s.body.id !== p.ground && this.screen.get(s.body.id)!.visible && this.screen.get(s.body.id)!.r > 4)
+    const out: Mark[] = []
+    for (const s of this.world.list) {
+      const q = this.screen.get(s.body.id)!, id = s.body.id, kind = s.body.kind
+      if (!q.visible || id === p.ground) continue
+      const chosen = id === state.selected || id === this.hovered
+      const major = kind === 'star' || kind === 'planet' || s.parent?.body.id === p.ground || (s.parent && this.world.get(p.ground).parent === s.parent && s.body.radii[0] > 400)
+      let show = chosen || (major && o.planetNames && (p.magnitudeOf(id) ?? 0) < limit + 1.5)
+      if (!show && kind === 'moon' && !s.body.minor && o.moonNames) show = (len(sub(s.drawn, s.parent!.drawn)) / q.distance) * this.pixelsPerRadian > (s.body.radii[0] > 180 ? 34 : 200)
+      if (!show || discs.some((d) => d !== s && this.screen.get(d.body.id)!.distance < q.distance && Math.hypot(this.screen.get(d.body.id)!.x - q.x, this.screen.get(d.body.id)!.y - q.y) < this.screen.get(d.body.id)!.r)) continue
+      out.push({ id, text: q.r > this.height * 0.3 && !chosen ? '' : s.body.name, x: q.x, y: q.y, r: q.r, color: s.body.look.color, alpha: 1, selected: id === state.selected, dot: kind !== 'star' && !p.magnitudeOf(id) && q.r < 1.6, priority: kind === 'star' ? 1e8 : (kind === 'moon' ? 0 : 1e6) + s.body.radii[0], size: kind === 'moon' && !major ? 12 : 13 })
+    }
     return out
   }
 
@@ -656,6 +891,7 @@ export class Engine {
 
   /** Pixels for a point given relative to the camera in ecliptic axes, or null when behind it. */
   toScreen(rel: Vec3) { toThree(rel, v); return this.projectScene(v) }
+  private readonly toView = (rel: Vec3) => this.toScreen(rel)
 
   private projectScene(w: Vector3) {
     w.applyMatrix4(this.rig.camera.matrixWorldInverse)
@@ -666,11 +902,13 @@ export class Engine {
 
   /** The body under a point, with a generous reach for small targets. */
   pick(x: number, y: number, touch = false): string | null {
+    if (this.mode === 'deep') return this.overlay.hit(x, y) ?? this.deep!.pick(x, y, touch ? 26 : 11, this.toView, this.pixelsPerRadian)
     let best: string | null = null, bestScore = Infinity
     const slack = touch ? 26 : 13
     for (const s of this.world.list) {
       const p = this.screen.get(s.body.id)
       if (!p?.visible) continue
+      if (this.mode === 'sky') { const a = this.planetarium!.altAzOf(s.body.id); if (!a || (a.alt < 0 && useStore.getState().settings.ground)) continue }
       if (s.body.kind === 'moon' && p.r < 2) {
         const parent = this.screen.get(s.parent!.body.id)!
         if (Math.hypot(p.x - parent.x, p.y - parent.y) < Math.max(14, parent.r)) continue
@@ -680,6 +918,7 @@ export class Engine {
       const score = d <= p.r ? p.distance * 1e-9 - 1 / (1 + p.distance) : d
       if (score < bestScore) { best = s.body.id; bestScore = score }
     }
+    if (this.mode === 'sky') return best ?? this.overlay.hit(x, y) ?? this.planetarium!.pick(x, y, slack, useStore.getState().settings, this.toView)
     if (!best || best === 'sun') best = this.overlay.hit(x, y) ?? best
     // Labels of places win over the ground they sit on.
     else { const label = this.overlay.hit(x, y); if (label?.startsWith(`${best}/`)) best = label }

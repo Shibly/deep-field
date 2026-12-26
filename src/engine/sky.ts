@@ -1,4 +1,5 @@
 import { BackSide, FileLoader, Mesh, MeshBasicNodeMaterial, SphereGeometry, type Texture, Vector3 } from 'three/webgpu'
+import { type Star, loadSkyData } from '../data/skydata.ts'
 import { DEG, type Vec3, eqToEcl, fromRaDec, norm } from '../ephemeris/vec.ts'
 import { orientationQuaternion, toThree } from './frame.ts'
 import { PointBatch } from './lines.ts'
@@ -7,8 +8,6 @@ import { type N, t } from './shading.ts'
 const BASE = import.meta.env.BASE_URL
 /** Drawn first with no depth, so any radius inside the far plane works. */
 export const SKY_RADIUS = 300_000
-
-export interface Star { ra: number; dec: number; mag: number; bv: number; distPc: number; pmRa: number; pmDec: number; hip: number | null; name: string; bayer: string; flam: string; con: string; spect: string }
 
 /** Approximate linear colour of a star from its B-V index, through its effective temperature. */
 export function starColor(bv: number): [number, number, number] {
@@ -33,10 +32,14 @@ export class Sky {
   readonly bright: PointBatch
   faint: PointBatch | null = null
   stars: Star[] = []
+  /** Direction of every bright star at the current epoch, in the order of `stars`. */
+  dirs: Vec3[] = []
   readonly uniforms = { limit: t.uniform(6.5) as { value: number }, gain: t.uniform(1) as { value: number }, unit: t.uniform(1) as { value: number }, glow: t.uniform(0.35) as { value: number } }
   private readonly map: { value: Texture }
   private epoch = 2000
   private readonly logDepth: boolean
+  /** Raw rows of the faint stars, kept for the deep-space view. */
+  faintData: ArrayBuffer | null = null
 
   private constructor(rows: Star[], blank: Texture, logDepth: boolean) {
     this.stars = rows
@@ -62,12 +65,11 @@ export class Sky {
   }
 
   static async load(blank: Texture, logDepth: boolean): Promise<Sky> {
-    const raw = JSON.parse((await new FileLoader().loadAsync(`${BASE}data/stars.json`)) as string) as { rows: (number | string | null)[][] }
-    const rows = raw.rows.map((r) => ({ ra: r[0], dec: r[1], mag: r[2], bv: r[3] ?? 0.6, distPc: r[4], pmRa: r[5], pmDec: r[6], hip: r[7], name: r[8], bayer: r[9], flam: r[10], con: r[11], spect: r[12] }) as Star)
-    return new Sky(rows, blank, logDepth)
+    return new Sky((await loadSkyData()).stars, blank, logDepth)
   }
 
-  private batch(count: number) {
+  /** Points whose size and strength follow their magnitude, like the stars. */
+  batch(count: number) {
     return new PointBatch(count, {
       depthTest: true, logDepth: this.logDepth, renderOrder: -150,
       // `size` carries the magnitude. Brighter stars grow slowly and strengthen fast, as on film.
@@ -85,7 +87,7 @@ export class Sky {
     this.epoch = year
     const dt = year - 2000
     this.stars.forEach((s, i) => {
-      const d = this.direction(s, dt)
+      const d = (this.dirs[i] = this.direction(s, dt))
       toThree(d, v3).multiplyScalar(SKY_RADIUS)
       this.bright.place.setXYZW(i, v3.x, v3.y, v3.z, s.mag)
     })
@@ -106,7 +108,7 @@ export class Sky {
 
   async loadFaint(): Promise<PointBatch | null> {
     if (this.faint) return this.faint
-    const buf = (await new FileLoader().setResponseType('arraybuffer').loadAsync(`${BASE}data/stars-faint.bin`)) as ArrayBuffer
+    const buf = this.faintData = (await new FileLoader().setResponseType('arraybuffer').loadAsync(`${BASE}data/stars-faint.bin`)) as ArrayBuffer
     const view = new DataView(buf)
     const n = Math.floor(buf.byteLength / 12)
     const b = this.batch(n)

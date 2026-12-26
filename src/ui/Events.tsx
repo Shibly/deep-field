@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, CirclePlay } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CirclePlay, Eye } from 'lucide-react'
+import { bestView } from '../data/describeSky.ts'
 import type { EventKind, SkyEvent } from '../ephemeris/events.ts'
 import { useStore } from '../state/store.ts'
 import { engine } from './engineRef.ts'
@@ -68,6 +69,24 @@ export function EventsPanel() {
   )
 }
 
+/** Watches an event from the ground: an eclipse where it is greatest, anything else from the user's place in a dark sky. */
+function fromEarth(event: SkyEvent) {
+  const e = engine()
+  if (!e) return
+  const { homePlace } = useStore.getState()
+  if (event.kind === 'solar-eclipse' && event.lat !== undefined && event.lon !== undefined) {
+    useStore.setState({ place: { body: 'earth', lat: Math.round(event.lat * 100) / 100, lon: Math.round(event.lon * 100) / 100, name: 'Where it is greatest' } })
+    void e.travel('sky', 'sun').then(() => e.planetarium?.look('sun', true))
+    return
+  }
+  if (homePlace.body !== 'earth') useStore.setState({ place: { body: 'earth', lat: 51.48, lon: 0, name: 'Greenwich', zone: 'Europe/London' } })
+  const place = useStore.getState().place
+  const targets = event.kind === 'transit' ? ['sun'] : event.bodies.filter((b) => b !== 'sun' && b !== 'earth')
+  const t = event.kind === 'transit' || event.kind === 'lunar-eclipse' ? null : bestView(e.world, targets, event.ms, place)
+  if (t !== null) e.clock.glide(t, 1.5)
+  void e.travel('sky', targets[0]).then(() => { if (targets.length === 1) e.planetarium?.look(targets[0], true) })
+}
+
 /** Explains the event on show, and replays it. */
 export function EventCard() {
   const event = useStore((s) => s.event)
@@ -80,6 +99,7 @@ export function EventCard() {
       <div className="actions">
         <button type="button" className="button" onClick={() => engine()?.playEvent(event)}><CirclePlay size={16} strokeWidth={1.6} aria-hidden />Watch it happen</button>
         <button type="button" className="button" onClick={() => engine()?.showEvent(event)}>Show the peak</button>
+        {event.kind !== 'season' && event.kind !== 'conjunction' && <button type="button" className="button" onClick={() => fromEarth(event)}><Eye size={16} strokeWidth={1.6} aria-hidden />See it from Earth</button>}
       </div>
     </section>
   )

@@ -1,10 +1,15 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { useShallow } from 'zustand/react/shallow'
 import type { ScaleMode } from '../engine/scale.ts'
 import type { SkyEvent } from '../ephemeris/events.ts'
 
 export type Mode = 'solar' | 'sky' | 'deep'
 export type LeftTab = 'objects' | 'events'
+/** Where the observer stands. Latitude and longitude in degrees, east positive. */
+export interface Place { body: string; lat: number; lon: number; name: string; zone?: string }
+/** What the sky view points at, for the compass and the readout. */
+export interface AimReport { alt: number; az: number; fov: number; con: string; sunAlt: number }
 export type Quality = 'low' | 'medium' | 'high' | 'ultra'
 
 export interface Settings {
@@ -20,16 +25,26 @@ export interface Settings {
   distances: boolean
   /** Closest and farthest points, nodes and tilt of the selected orbit. */
   orbitDetails: boolean
+  /** Planetarium layers. */
+  daylight: boolean
+  ground: boolean
   constellations: boolean
   constellationNames: boolean
   starNames: boolean
+  deepSky: boolean
   deepSkyNames: boolean
+  gridHorizon: boolean
+  gridEquator: boolean
+  gridEcliptic: boolean
+  /** Distance rings around the Sun in deep space. */
+  rings3d: boolean
+  /** Constellation figures behind the Solar System. */
+  figures: boolean
   atmospheres: boolean
   clouds: boolean
   rings: boolean
   stars: boolean
   milkyWay: boolean
-  grid: boolean
   ecliptic: boolean
   equator: boolean
   axes: boolean
@@ -42,8 +57,8 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   planetNames: true, moonNames: true, smallNames: false, planetOrbits: true, moonOrbits: true, smallOrbits: false, smallBodies: true, placeNames: true, distances: false, orbitDetails: false,
-  constellations: false, constellationNames: false, starNames: false, deepSkyNames: false, atmospheres: true, clouds: true, rings: true, stars: true, milkyWay: true,
-  grid: false, ecliptic: false, equator: false, axes: false, nightFill: false, shadows: true, bloom: true, lensEffects: true, solarActivity: true,
+  daylight: true, ground: true, constellations: true, constellationNames: true, starNames: true, deepSky: true, deepSkyNames: true, gridHorizon: false, gridEquator: false, gridEcliptic: false, rings3d: true, figures: false, atmospheres: true, clouds: true, rings: true, stars: true, milkyWay: true,
+  ecliptic: false, equator: false, axes: false, nightFill: false, shadows: true, bloom: true, lensEffects: true, solarActivity: true,
 }
 
 /** Special ways of looking at one body. They reset on reload. */
@@ -51,6 +66,16 @@ export interface Lenses { heat: boolean; bare: boolean; storm: boolean }
 
 export interface AppState {
   mode: Mode
+  /** A mode change is under way. */
+  travelling: boolean
+  /** The scene is covered for a moment while one view replaces another. */
+  veil: boolean
+  place: Place
+  /** The place the user chose, kept while an event is watched from somewhere else. */
+  homePlace: Place
+  aim: AimReport | null
+  /** Parsecs from the Sun in deep space. */
+  fromSun: number
   /** Object whose panel is open and that carries the reticle. */
   selected: string | null
   /** Body the camera orbits. */
@@ -83,27 +108,34 @@ export interface AppState {
   renderer: 'WebGPU' | 'WebGL 2' | null
   ready: boolean
   failure: string | null
+  /** A short message about something that did not work. */
+  notice: string | null
   set: (patch: Partial<AppState>) => void
   setSetting: <K extends keyof Settings>(key: K, value: Settings[K]) => void
 }
 
+const GREENWICH: Place = { body: 'earth', lat: 51.48, lon: 0, name: 'Greenwich', zone: 'Europe/London' }
+
 export const useStore = create<AppState>()(
   persist(
     (set) => ({
-      mode: 'solar', selected: null, focus: 'sun', flying: false, nowMs: Date.now(), playing: true, rate: 1, scale: 'cinematic',
+      mode: 'solar', travelling: false, veil: false, place: GREENWICH, homePlace: GREENWICH, aim: null, fromSun: 0, selected: null, focus: 'sun', flying: false, nowMs: Date.now(), playing: true, rate: 1, scale: 'cinematic',
       quality: 'auto', activeQuality: 'high', settings: DEFAULT_SETTINGS, lenses: { heat: false, bare: false, storm: false }, catalogueReady: false, immersive: false, leftOpen: true, rightOpen: true, leftWidth: 272, rightWidth: 372,
-      dialog: null, leftTab: 'objects', event: null, measure: null, compare: ['earth', 'mars', 'venus', 'jupiter'], renderer: null, ready: false, failure: null,
+      dialog: null, leftTab: 'objects', event: null, measure: null, compare: ['earth', 'mars', 'venus', 'jupiter'], renderer: null, ready: false, failure: null, notice: null,
       set: (patch) => set(patch),
       setSetting: (key, value) => set((s) => ({ settings: { ...s.settings, [key]: value } })),
     }),
     {
       name: 'meridian',
       version: 1,
-      partialize: (s) => ({ settings: s.settings, scale: s.scale, quality: s.quality, leftOpen: s.leftOpen, rightOpen: s.rightOpen, leftWidth: s.leftWidth, rightWidth: s.rightWidth, compare: s.compare }),
+      partialize: (s) => ({ settings: s.settings, scale: s.scale, quality: s.quality, leftOpen: s.leftOpen, rightOpen: s.rightOpen, leftWidth: s.leftWidth, rightWidth: s.rightWidth, compare: s.compare, homePlace: s.homePlace }),
       merge: (saved, now) => {
         const p = (saved ?? {}) as Partial<AppState>
-        return { ...now, ...p, settings: { ...now.settings, ...p.settings } }
+        return { ...now, ...p, place: p.homePlace ?? now.place, settings: { ...now.settings, ...p.settings } }
       },
     },
   ),
 )
+
+/** Reads only the named parts, so a component is not redrawn by every tick of the clock. */
+export const usePick = <K extends keyof AppState>(...keys: K[]) => useStore(useShallow((s) => Object.fromEntries(keys.map((k) => [k, s[k]])) as Pick<AppState, K>))

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronsLeft, ChevronsRight, Pause, Play, Rewind } from 'lucide-react'
 import { RATES } from '../engine/clock.ts'
 import { CLOCK_MAX, CLOCK_MIN, MOONS_TESTED, PLANETS_TESTED, msFromCalendar } from '../ephemeris/time.ts'
-import { useStore } from '../state/store.ts'
+import { usePick, useStore } from '../state/store.ts'
 import { engine } from './engineRef.ts'
 import { MONTHS, dateParts, dateText, timeText } from './format.ts'
 import { IconButton, Popover } from './parts.tsx'
@@ -115,7 +115,7 @@ function TimeRuler() {
 }
 
 export function TimeBar() {
-  const { playing, rate, nowMs } = useStore()
+  const { playing, rate, nowMs } = usePick('playing', 'rate', 'nowMs')
   const year = dateParts(nowMs).year
   // Marks on the ruler for this year and the next, unless years are flying past.
   useEffect(() => { if (Math.abs(rate) > 2_700_000) return; const t = setTimeout(() => { void loadEvents(year); if (year < 4999) void loadEvents(year + 1) }, 700); return () => clearTimeout(t) }, [year, rate])

@@ -4,10 +4,11 @@ import { useIndex } from './useCatalogue.ts'
 
 /** Type-ahead for choosing one body. Places and missions are left out, since they have no position of their own. */
 export function BodyPicker({ label, onPick, skip = [], ideas }: { label: string; onPick: (id: string) => void; skip?: string[]; ideas: string[] }) {
-  const index = useIndex()
+  const all = useIndex()
+  const index = useMemo(() => all.filter((e) => !/[:/]/.test(e.id)), [all])
   const id = useId()
   const [q, setQ] = useState(''), [at, setAt] = useState(0), [open, setOpen] = useState(false)
-  const found = useMemo(() => (q.trim() ? search(index, q) : ideas.flatMap((i) => index.find((e) => e.id === i) ?? [])).filter((e) => !/[:/]/.test(e.id) && e.id !== 'saturn-rings' && !skip.includes(e.id)).slice(0, 7), [index, q, skip, ideas])
+  const found = useMemo(() => (q.trim() ? search(index, q) : ideas.flatMap((i) => index.find((e) => e.id === i) ?? [])).filter((e) => e.id !== 'saturn-rings' && !skip.includes(e.id)).slice(0, 7), [index, q, skip, ideas])
   const pick = (x: string) => { onPick(x); setQ(''); setAt(0); setOpen(false) }
   return (
     <div className="picker">

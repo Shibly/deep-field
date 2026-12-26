@@ -5,7 +5,7 @@ import { type SatelliteOrbit, satellitePosition } from './satellite.ts'
 import { type SimMs, astroTime, jdTt } from './time.ts'
 import { AU, type Vec3, add, eqToEcl, scale } from './vec.ts'
 
-export interface SatelliteFit { naif: number; rmsKm: number; maxKm: number; maxDeg: number; ephemeris?: string; orbit: SatelliteOrbit }
+export interface SatelliteFit { naif: number; year?: number | null; by?: string | null; iau?: string | null; prov?: string | null; rmsKm: number; maxKm: number; maxDeg: number; ephemeris?: string; orbit: SatelliteOrbit }
 export const SATELLITES = satellites as unknown as Record<string, SatelliteFit>
 
 const PLANET: Record<string, Body> = {

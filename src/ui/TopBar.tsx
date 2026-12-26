@@ -1,13 +1,29 @@
-import { PanelLeft, PanelRight, Search, Settings } from 'lucide-react'
-import { useStore } from '../state/store.ts'
+import { CalendarDays, ChevronDown, PanelLeft, PanelRight, Ruler, Scale, Search, Settings } from 'lucide-react'
+import { type LeftTab, useStore } from '../state/store.ts'
 import { engine } from './engineRef.ts'
-import { IconButton, PHONE, useMedia } from './parts.tsx'
+import { IconButton, PHONE, Popover, useMedia } from './parts.tsx'
 
 export function Logo() {
   return (
     <svg viewBox="0 0 28 28" width="26" height="26" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.4">
       <circle cx="14" cy="14" r="10.5" /><path d="M14 1.5v25" stroke="var(--color-sodium)" /><path d="M3.8 11.2c6 2.6 14.400 2.600 20.400 0" opacity=".7" /><circle cx="14" cy="13.100" r="2.100" fill="var(--color-sodium)" stroke="none" />
     </svg>
+  )
+}
+
+/** Things to do, as opposed to things to look at. */
+function Explore({ phone }: { phone: boolean }) {
+  const { selected, set } = useStore()
+  const open = (leftTab: LeftTab) => set({ leftTab, leftOpen: true, ...(phone && { rightOpen: false }) })
+  const items = [
+    { icon: CalendarDays, name: 'Eclipses and other events', run: () => open('events') },
+    { icon: Scale, name: 'Compare worlds', run: () => set({ dialog: 'compare' }) },
+    { icon: Ruler, name: 'Measure a distance', run: () => set({ measure: { a: selected && !/[:/]/.test(selected) ? selected : 'earth', b: null }, event: null, ...(phone && { leftOpen: false, rightOpen: false }) }) },
+  ]
+  return (
+    <Popover label="Explore" align="start" drop="down" className="w-72" button={(p) => <button type="button" className="nav-button" {...p}>Explore<ChevronDown size={15} strokeWidth={1.8} aria-hidden /></button>}>
+      {(close) => <ul className="menu">{items.map((i) => <li key={i.name}><button type="button" onClick={() => { close(); i.run() }}><i.icon size={17} strokeWidth={1.6} aria-hidden />{i.name}</button></li>)}</ul>}
+    </Popover>
   )
 }
 
@@ -18,6 +34,7 @@ export function TopBar() {
     <header className="topbar">
       <IconButton icon={PanelLeft} label={leftOpen ? 'Hide objects' : 'Show objects'} active={leftOpen} onClick={() => set({ leftOpen: !leftOpen, ...(phone && { rightOpen: false }) })} />
       <button type="button" className="brand" onClick={() => engine()?.overview()} title="Whole Solar System (Home)"><Logo /><span>Meridian</span></button>
+      <Explore phone={phone} />
       <div className="flex-1" />
       <button type="button" className="search-button" onClick={() => set({ dialog: 'search' })}><Search size={16} strokeWidth={1.7} aria-hidden /><span>Search</span><kbd>/</kbd></button>
       <IconButton icon={Settings} label="Settings" onClick={() => set({ dialog: 'settings' })} />

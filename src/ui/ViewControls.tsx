@@ -31,7 +31,7 @@ export function ViewControls() {
         <IconButton icon={House} label="Whole Solar System (Home)" onClick={() => engine()?.overview()} />
         <IconButton icon={Navigation} label={flying ? 'Stop free flight (F)' : 'Fly freely (F)'} active={flying} onClick={() => engine()?.setFlying(!flying)} />
         <Popover label="Layers" align="end" className="layers" button={(p) => <button type="button" className="icon-button" aria-label="Layers" title="Layers" {...p}><Layers size={18} strokeWidth={1.6} aria-hidden /></button>}>
-          {() => LAYERS.slice(0, 3).map((g) => <fieldset key={g.title}><legend>{g.title}</legend>{g.items.map(([k, l]) => <Switch key={k} label={l} checked={settings[k]} onChange={(v) => setSetting(k, v)} />)}</fieldset>)}
+          {() => LAYERS.slice(0, 4).map((g) => <fieldset key={g.title}><legend>{g.title}</legend>{g.items.map(([k, l]) => <Switch key={k} label={l} checked={settings[k]} onChange={(v) => setSetting(k, v)} />)}</fieldset>)}
         </Popover>
         <IconButton icon={Maximize2} label="Hide the interface (H)" active={immersive} onClick={() => set({ immersive: true })} />
       </div>

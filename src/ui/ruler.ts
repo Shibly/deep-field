@@ -1,4 +1,5 @@
 import type { Engine } from '../engine/engine.ts'
+import type { SkyEvent } from '../ephemeris/events.ts'
 import { clampTime } from '../ephemeris/time.ts'
 import { useStore } from '../state/store.ts'
 import { MONTHS, dateParts, yearLabel } from './format.ts'
@@ -14,12 +15,11 @@ const STEPS: Step[] = [
 ]
 const startOf = (year: number, month = 0) => { const d = new Date(0); d.setUTCFullYear(year, month, 1); return d.getTime() }
 
-export interface RulerEvent { ms: number; id: string }
 
 /** Draws and drives the ruler. The scale follows the speed of time, so it always slides at a readable pace. */
 export class Ruler {
   /** Marks for known events, filled in by the event finder. */
-  static events: RulerEvent[] = []
+  static events: SkyEvent[] = []
   private readonly g: CanvasRenderingContext2D
   private readonly stop = new AbortController()
   private raf = 0
@@ -51,16 +51,29 @@ export class Ruler {
       const d = this.drag, c = this.engine()?.clock
       this.drag = null
       if (!d || d.moved || !c || e.type !== 'pointerup') return
+      const hit = this.eventAt(e)
+      if (hit) { this.engine()?.showEvent(hit); return }
       const r = el.getBoundingClientRect()
       c.glide(clampTime(c.ms + (e.clientX - r.left - r.width / 2) * this.msPerPx), 0.6)
     }
     el.addEventListener('pointerup', end, on); el.addEventListener('pointercancel', end, on)
+    el.addEventListener('pointermove', (e) => { if (!this.drag) { const hit = this.eventAt(e); el.title = hit?.title ?? ''; el.style.cursor = hit ? 'pointer' : '' } }, on)
     el.addEventListener('wheel', (e) => {
       e.preventDefault()
       this.manual = Math.min(400 * Y / 90, Math.max(20_000, (this.manual ?? this.msPerPx) * Math.exp(e.deltaY * 0.003)))
     }, { ...on, passive: false })
     const loop = () => { this.raf = requestAnimationFrame(loop); this.draw() }
     loop()
+  }
+
+  /** The event mark under the pointer, if one is close enough. */
+  private eventAt(e: PointerEvent): SkyEvent | null {
+    const c = this.engine()?.clock, r = this.el.getBoundingClientRect()
+    if (!c || e.clientY - r.top > 16) return null
+    const ms = c.ms + (e.clientX - r.left - r.width / 2) * this.msPerPx
+    let best: SkyEvent | null = null
+    for (const v of Ruler.events) if (Math.abs(v.ms - ms) < 7 * this.msPerPx && (!best || Math.abs(v.ms - ms) < Math.abs(best.ms - ms))) best = v
+    return best
   }
 
   private draw() {

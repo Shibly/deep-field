@@ -1,8 +1,11 @@
 import { type CSSProperties, useEffect, useRef } from 'react'
 import { RotateCw } from 'lucide-react'
 import { Engine } from '../engine/engine.ts'
-import { useStore } from '../state/store.ts'
+import { type LeftTab, useStore } from '../state/store.ts'
 import { Browser } from './Browser.tsx'
+import { CompareDialog } from './CompareDialog.tsx'
+import { EventCard, EventsPanel } from './Events.tsx'
+import { MeasureCard } from './MeasureCard.tsx'
 import { setEngine } from './engineRef.ts'
 import { engine } from './engineRef.ts'
 import { InfoPanel } from './InfoPanel.tsx'
@@ -36,8 +39,10 @@ function useInset(left: number, right: number, top: number, bottom: number) {
   useEffect(() => { const e = engine(); if (e) e.rig.inset = { x: (right - left) / 2, y: (bottom - top) / 2 } }, [left, right, top, bottom, ready])
 }
 
+const TABS: [LeftTab, string][] = [['objects', 'Objects'], ['events', 'Events']]
+
 export function App() {
-  const { immersive, leftOpen, rightOpen, leftWidth, rightWidth, selected, dialog, failure, ready, set } = useStore()
+  const { immersive, leftOpen, rightOpen, leftWidth, rightWidth, selected, dialog, failure, ready, leftTab, set } = useStore()
   const phone = useMedia(PHONE)
   const narrow = useMedia('(max-width: 1100px)')
   const right = rightOpen && selected !== null && !immersive
@@ -57,8 +62,12 @@ export function App() {
       {!immersive && (
         <>
           <TopBar />
-          {left && <aside className="panel panel-left" aria-label="Objects" style={{ width: phone ? undefined : leftWidth }}><Browser />{!phone && <Resizer side="left" width={leftWidth} min={220} max={420} onChange={(leftWidth) => set({ leftWidth })} />}</aside>}
+          {left && <aside className="panel panel-left" aria-label={leftTab === 'events' ? 'Events' : 'Objects'} style={{ width: phone ? undefined : leftWidth }}>
+            <div className="tabs" role="tablist">{TABS.map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={leftTab === id} onClick={() => set({ leftTab: id })}>{name}</button>)}</div>
+            {leftTab === 'events' ? <EventsPanel /> : <Browser />}
+            {!phone && <Resizer side="left" width={leftWidth} min={220} max={420} onChange={(leftWidth) => set({ leftWidth })} />}</aside>}
           {right && <aside className="panel panel-right" aria-label="Details" style={{ width: phone ? undefined : rightWidth }}><InfoPanel />{!phone && <Resizer side="right" width={rightWidth} min={300} max={560} onChange={(rightWidth) => set({ rightWidth })} />}</aside>}
+          <div className="cards"><EventCard /><MeasureCard /></div>
           <ViewControls />
           <TimeBar />
         </>
@@ -66,6 +75,7 @@ export function App() {
       {immersive && <button type="button" className="leave-immersive" onClick={() => set({ immersive: false })}>Show the interface</button>}
       {dialog === 'search' && <SearchDialog />}
       {dialog === 'settings' && <SettingsDialog />}
+      {dialog === 'compare' && <CompareDialog />}
     </div>
   )
 }

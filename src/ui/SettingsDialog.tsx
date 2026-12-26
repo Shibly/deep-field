@@ -6,6 +6,7 @@ export const LAYERS: { title: string; items: [keyof Settings, string][] }[] = [
   { title: 'Names', items: [['planetNames', 'Planets'], ['moonNames', 'Moons'], ['smallNames', 'Asteroids, comets and spacecraft'], ['placeNames', 'Craters, mountains and landing sites']] },
   { title: 'Orbits', items: [['planetOrbits', 'Planets'], ['moonOrbits', 'Moons'], ['smallOrbits', 'Asteroids and comets']] },
   { title: 'Objects', items: [['smallBodies', 'Asteroids and comets'], ['rings', 'Rings'], ['clouds', 'Clouds'], ['atmospheres', 'Atmospheres'], ['stars', 'Stars'], ['milkyWay', 'Milky Way']] },
+  { title: 'Guides', items: [['orbitDetails', 'Closest point, nodes and tilt'], ['axes', 'Axes and direction of spin'], ['distances', 'Distances under names'], ['ecliptic', 'Plane of Earth’s orbit'], ['equator', 'Equator of the world in view']] },
   { title: 'Light', items: [['shadows', 'Shadows and eclipses'], ['nightFill', 'Light up night sides'], ['bloom', 'Glow around bright objects'], ['solarActivity', 'Flares and prominences on the Sun']] },
 ]
 const QUALITY: [Quality | 'auto', string][] = [['auto', 'Automatic'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']]

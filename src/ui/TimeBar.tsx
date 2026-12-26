@@ -7,6 +7,7 @@ import { engine } from './engineRef.ts'
 import { MONTHS, dateParts, dateText, timeText } from './format.ts'
 import { IconButton, Popover } from './parts.tsx'
 import { Ruler } from './ruler.ts'
+import { loadEvents } from './useEvents.ts'
 
 const setRate = (rate: number) => useStore.setState({ rate, playing: true })
 /** Steps through the named rates without passing through zero, so direction is always a separate choice. */
@@ -115,6 +116,9 @@ function TimeRuler() {
 
 export function TimeBar() {
   const { playing, rate, nowMs } = useStore()
+  const year = dateParts(nowMs).year
+  // Marks on the ruler for this year and the next, unless years are flying past.
+  useEffect(() => { if (Math.abs(rate) > 2_700_000) return; const t = setTimeout(() => { void loadEvents(year); if (year < 4999) void loadEvents(year + 1) }, 700); return () => clearTimeout(t) }, [year, rate])
   const fast = Math.abs(rate) >= 604_800 && playing
   const outside = nowMs < PLANETS_TESTED[0] || nowMs > PLANETS_TESTED[1]
   const oldMoons = nowMs < MOONS_TESTED[0] || nowMs > MOONS_TESTED[1]

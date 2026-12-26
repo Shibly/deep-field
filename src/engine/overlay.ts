@@ -15,6 +15,8 @@ export interface Mark {
   sub?: string
   anchor?: 'below' | 'right' | 'center'
   size?: number
+  /** Text only: it cannot be clicked. */
+  passive?: boolean
 }
 
 const CHALK = '236,234,228', SODIUM = '240,179,91'
@@ -25,7 +27,7 @@ export class Overlay {
   private readonly g = this.canvas.getContext('2d')!
   private readonly widths = new Map<string, number>()
   /** Clickable label boxes from the last frame. */
-  boxes: { id: string; x: number; y: number; w: number; h: number }[] = []
+  boxes: { id: string; x: number; y: number; w: number; h: number; passive?: boolean }[] = []
   private dpr = 1
 
   constructor() {
@@ -73,7 +75,7 @@ export class Overlay {
       if (m.anchor === 'center') y = m.y
       if (m.r > h * 0.42) y = Math.min(y, h - 150)
       const bh = m.sub ? size * 2.3 : size * 1.25
-      const box = { id: m.id, x: x - 5, y: y - size * 0.62, w: tw + 10, h: bh }
+      const box = { id: m.id, x: x - 5, y: y - size * 0.62, w: tw + 10, h: bh, passive: m.passive }
       if (box.x > w || box.x + box.w < 0 || box.y > h || box.y + bh < 0) continue
       if (!m.selected && this.boxes.some((b) => b.x < box.x + box.w && b.x + b.w > box.x && b.y < box.y + box.h && b.y + b.h > box.y)) continue
       this.boxes.push(box)
@@ -85,7 +87,7 @@ export class Overlay {
         g.font = `400 ${size - 2}px ${FONT}`
         g.globalAlpha *= 0.7
         g.fillStyle = `rgb(${CHALK})`
-        g.fillText(m.sub, m.x - this.measure(m.sub, size - 2) / 2, y + size * 1.2)
+        g.fillText(m.sub, x + tw / 2 - this.measure(m.sub, size - 2) / 2, y + size * 1.2)
       }
       g.shadowBlur = 0
     }
@@ -104,7 +106,7 @@ export class Overlay {
   }
 
   hit(x: number, y: number): string | null {
-    for (const b of this.boxes) if (x >= b.x && x <= b.x + b.w && y >= b.y - 4 && y <= b.y + b.h + 4) return b.id
+    for (const b of this.boxes) if (!b.passive && x >= b.x && x <= b.x + b.w && y >= b.y - 4 && y <= b.y + b.h + 4) return b.id
     return null
   }
 }

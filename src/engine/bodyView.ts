@@ -153,7 +153,7 @@ export class BodyView {
 
   get ready() { return this.loaded || !this.look.texture }
 
-  update(cameraPos: Vec3, pixelsPerRadian: number, occluders: { list: Vec3[]; radius: number[]; sunAngle: number; sun: Vec3 }, o: ViewOptions, simSeconds: number, realSeconds: number, now: number) {
+  update(cameraPos: Vec3, pixelsPerRadian: number, occluders: { list: Vec3[]; radius: number[]; sunAngle: number; sun: Vec3; bent: boolean }, o: ViewOptions, simSeconds: number, realSeconds: number, now: number) {
     const s = this.state
     const rel = sub(s.drawn, cameraPos)
     const distance = len(rel)
@@ -192,6 +192,7 @@ export class BodyView {
     u.heat.value = o.heat && s.body.id === 'mercury' ? 1 : 0
     u.storm.value = o.storm; u.drift.value = realSeconds * 0.02
     u.sunAngle.value = occluders.sunAngle
+    u.bent.value = occluders.bent ? 1 : 0
     u.occluderCount.value = o.shadows ? occluders.list.length : 0
     occluders.list.forEach((p, i) => { toThree(p, v); u.occluders.array[i].set(v.x, v.y, v.z, occluders.radius[i]) })
     if (this.look.clouds) {

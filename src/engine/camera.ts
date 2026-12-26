@@ -86,12 +86,12 @@ export class CameraRig {
   pose(): ViewPose { return { target: this.target, yaw: this.goal.yaw, pitch: this.goal.pitch, distance: 1 + Math.exp(this.goal.gap), fov: this.goal.fov, locked: this.locked } }
 
   /** Moves to a body. Missing values keep a flattering default for that body. */
-  flyTo(world: World, pose: Partial<ViewPose> & { target: string }, seconds = 2.6) {
+  flyTo(world: World, pose: Partial<ViewPose> & { target: string; up?: Vec3 }, seconds = 2.6) {
     const next = world.get(pose.target)
     const fromRel = sub(this.position, next.drawn)
     this.mode = 'orbit'
     this.target = pose.target
-    if (this.locked && !pose.locked) this.up = [0, 0, 1]
+    if (!pose.locked) this.up = pose.up ?? [0, 0, 1]
     this.locked = pose.locked ?? false
     this.pan = [0, 0]; this.panGoal = [0, 0]
     const yaw = pose.yaw ?? this.goal.yaw

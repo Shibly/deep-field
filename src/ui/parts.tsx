@@ -37,7 +37,7 @@ export function Section({ title, children, open = false, aside }: { title: strin
 }
 
 /** Floats next to its button and closes on Escape, on a press outside, or when focus leaves. */
-export function Popover({ button, children, label, className = '', align = 'center' }: { button: (p: { onClick: () => void; 'aria-expanded': boolean; 'aria-haspopup': 'dialog' }) => ReactNode; children: (close: () => void) => ReactNode; label: string; className?: string; align?: 'start' | 'center' | 'end' }) {
+export function Popover({ button, children, label, className = '', align = 'center', drop = 'up' }: { button: (p: { onClick: () => void; 'aria-expanded': boolean; 'aria-haspopup': 'dialog' }) => ReactNode; children: (close: () => void) => ReactNode; label: string; className?: string; align?: 'start' | 'center' | 'end'; drop?: 'up' | 'down' }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -51,7 +51,7 @@ export function Popover({ button, children, label, className = '', align = 'cent
   return (
     <div className="popover-root" ref={root}>
       {button({ onClick: () => setOpen(!open), 'aria-expanded': open, 'aria-haspopup': 'dialog' })}
-      {open && <div className={`popover popover-${align} ${className}`} role="dialog" aria-label={label}>{children(() => setOpen(false))}</div>}
+      {open && <div className={`popover popover-${align} popover-${drop} ${className}`} role="dialog" aria-label={label}>{children(() => setOpen(false))}</div>}
     </div>
   )
 }

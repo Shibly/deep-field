@@ -4,9 +4,11 @@ import { CORE_BODIES } from '../data/bodies.ts'
 import { type Catalogue, loadCatalogue, minorMoonBody, probeBody, smallBody } from '../data/catalogue.ts'
 import { FEATURES, type Feature, featuresOf } from '../data/features.ts'
 import type { Body } from '../data/types.ts'
-import { relativePosition } from '../ephemeris/system.ts'
+import type { SkyEvent } from '../ephemeris/events.ts'
+import { heliocentricPosition, relativePosition } from '../ephemeris/system.ts'
 import { AU, DEG, type Vec3, add, dot, len, norm, scale, sub } from '../ephemeris/vec.ts'
 import { type AppState, type Quality, useStore } from '../state/store.ts'
+import { distance, km } from '../ui/format.ts'
 import { BodyView, type ViewOptions } from './bodyView.ts'
 import { CameraRig, type ViewPose } from './camera.ts'
 import { Clock } from './clock.ts'
@@ -17,13 +19,14 @@ import { toThree } from './frame.ts'
 import { Input } from './input.ts'
 import { LineBatch, type PointBatch } from './lines.ts'
 import { OrbitPath } from './orbits.ts'
+import { Guides } from './guides.ts'
 import { type Mark, Overlay } from './overlay.ts'
 import { FrameGovernor, TIERS, type Tier, guessTier } from './quality.ts'
 import { SCALES, type ScaleMode, type ScaleParams, drawnDistance, drawnRadius, mixScale } from './scale.ts'
 import { MAX_OCCLUDERS, type N, t } from './shading.ts'
 import { Sky } from './sky.ts'
 import { TextureStore } from './textures.ts'
-import { type BodyState, World } from './world.ts'
+import { type BodyState, World, bodyOrientation } from './world.ts'
 
 const v = new Vector3()
 
@@ -89,6 +92,9 @@ export class Engine {
   /** Bodies added because someone asked for them, oldest first. */
   private guests: string[] = []
   private lastMs = 0
+  private readonly guides = new Guides()
+  /** Date at which a replay stops by itself. */
+  private until: { ms: number; rate: number } | null = null
 
   constructor(host: HTMLElement) {
     this.host = host
@@ -176,7 +182,7 @@ export class Engine {
     this.guests.push(id)
     const s = useStore.getState()
     while (this.guests.length > 10) {
-      const old = this.guests.find((g) => g !== id && g !== s.selected && g !== this.rig.target)
+      const old = this.guests.find((g) => g !== id && g !== s.selected && g !== this.rig.target && g !== s.measure?.a && g !== s.measure?.b)
       if (!old) break
       this.retire(old)
     }
@@ -228,7 +234,7 @@ export class Engine {
     if (s.quality !== p.quality) this.setQuality(s.quality === 'auto' ? guessTier(s.renderer === 'WebGPU') : s.quality)
     if (s.settings.bloom !== p.settings.bloom) this.buildPipeline()
     if (s.playing !== p.playing) this.clock.playing = s.playing
-    if (s.rate !== p.rate) this.clock.rate = s.rate
+    if (s.rate !== p.rate) { this.clock.rate = s.rate; if (this.until && this.until.rate !== s.rate) this.until = null }
   }
 
   setQuality(q: Quality) {
@@ -284,7 +290,7 @@ export class Engine {
     const f = FRAMING[id] ?? { distance: s.body.kind === 'moon' ? 4.6 : s.body.kind === 'comet' ? 26 : 4.2, pitch: 0.2 }
     const toSun = norm(scale(s.pos, -1))
     const yaw = id === 'sun' ? this.rig.pose().yaw : Math.atan2(toSun[1], toSun[0]) + 0.85
-    const narrow = this.width < this.height ? 1.5 : 1
+    const narrow = this.width < this.height ? 1.8 : 1
     this.rig.flyTo(this.world, { target: id, yaw, pitch: f.pitch, distance: f.distance * narrow, ...pose }, seconds)
     useStore.setState({ focus: id, flying: false })
   }
@@ -292,7 +298,11 @@ export class Engine {
   /** Selects a body, or a place on one given as "body/place". */
   select(id: string | null) {
     // Ids with a colon, such as "mission:luna-3", have a panel but no place in the scene.
-    if (id && !id.includes(':') && !this.activate(id.split('/')[0])) return
+    const body = id?.split('/')[0]
+    if (id && body && !id.includes(':') && !this.activate(body)) return
+    // While measuring, the next body chosen is the other end of the line.
+    const m = useStore.getState().measure
+    if (m && !m.b) { if (body && !body.includes(':') && body !== m.a) useStore.setState({ measure: { a: m.a, b: body } }); return }
     useStore.setState({ selected: id })
   }
 
@@ -304,6 +314,41 @@ export class Engine {
     if (!this.world.states.has(id)) return
     if (id === RING_POINT) this.focus(id, { distance: 26, pitch: 0.3 }, seconds)
     else this.focus(id, {}, seconds)
+  }
+
+  /** Moves the clock to an event and frames what happens there. */
+  showEvent(e: SkyEvent, seconds = 2.8) {
+    useStore.setState({ event: e, playing: false, selected: null, measure: null })
+    this.until = null
+    this.clock.playing = false
+    this.clock.glide(e.ms, Math.max(0.1, Math.min(2.2, seconds)))
+    const at = (id: string) => heliocentricPosition(this.world.get(id).body, e.ms, (x) => this.world.states.get(x)?.body)
+    const toward = (v: Vec3): Pick<ViewPose, 'yaw' | 'pitch'> => { const u = norm(v); return { yaw: Math.atan2(u[1], u[0]), pitch: Math.asin(u[2]) } }
+    const narrow = this.width < this.height ? 1.5 : 1
+    const earth = at('earth')
+    if (e.kind === 'solar-eclipse') {
+      // Stand between the Sun and the shadow, so the dark spot faces the viewer.
+      const s = this.world.get('earth'), o = bodyOrientation(s.body, s.rel, e.ms)
+      const c = (e.lat ?? 0) * DEG, l = (e.lon ?? 0) * DEG
+      const spot = e.lat === undefined ? scale(earth, -1) : add(add(scale(o.x, Math.cos(c) * Math.cos(l)), scale(o.y, Math.cos(c) * Math.sin(l))), scale(o.z, Math.sin(c)))
+      this.rig.flyTo(this.world, { target: 'earth', ...toward(add(norm(spot), scale(norm(earth), -0.25))), distance: 3 * narrow, up: o.z }, seconds)
+    } else if (e.kind === 'lunar-eclipse') this.rig.flyTo(this.world, { target: 'moon', ...toward(sub(earth, at('moon'))), distance: 4.4 * narrow, up: bodyOrientation(this.world.get('moon').body, this.world.get('moon').rel, e.ms).z }, seconds)
+    else if (e.kind === 'season') { const p = toward(scale(earth, -1)); this.rig.flyTo(this.world, { target: 'earth', yaw: p.yaw + 1.35, pitch: 0.08, distance: 4.6 * narrow }, seconds) }
+    else {
+      const reach = Math.max(1, ...e.bodies.filter((b) => b !== 'moon').map((b) => len(at(b)) / AU))
+      this.rig.flyTo(this.world, { target: 'sun', yaw: Math.atan2(earth[1], earth[0]) - 0.5, pitch: 0.95, distance: (drawnDistance(this.scaleParams, reach * AU) * 3.1 * narrow) / drawnRadius(this.scaleParams, this.world.get('sun').body.radii[0]) }, seconds)
+    }
+    useStore.setState({ focus: this.rig.target, flying: false })
+  }
+
+  /** Replays an event over about twenty seconds, then stops the clock. */
+  playEvent(e: SkyEvent) {
+    const span = e.kind === 'season' ? 0.5 * 86_400_000 : 25 * 86_400_000
+    const from = e.from ?? e.ms - span, to = e.to ?? e.ms + span
+    const rate = (to - from) / 20_000
+    this.clock.set(from)
+    this.until = { ms: to, rate }
+    useStore.setState({ rate, playing: true })
   }
 
   private visit(f: Feature, seconds = 2.8) {
@@ -350,6 +395,7 @@ export class Engine {
     this.real += dt
     const state = useStore.getState()
     this.clock.tick(dt)
+    if (this.until && this.clock.ms >= this.until.ms) { this.until = null; this.clock.playing = false; useStore.setState({ playing: false, rate: 1 }) }
     this.stepScale(dt)
     this.updateMinors(state)
     this.emphasise(dt)
@@ -453,7 +499,7 @@ export class Engine {
     }
     found.sort((a, b) => b.r - a.r)
     if (found.length > MAX_OCCLUDERS) found.length = MAX_OCCLUDERS
-    return { list: found.map((f) => f.p), radius: found.map((f) => f.r), sunAngle, sun }
+    return { list: found.map((f) => f.p), radius: found.map((f) => f.r), sunAngle, sun, bent: s.body.id === 'moon' && found.length > 0 }
   }
 
   private updateBodies(state: AppState, now: number) {
@@ -536,6 +582,11 @@ export class Engine {
       const c = isSelected ? new Color('#f0b35b') : new Color(s.body.look.color).lerp(new Color('#cfd3d8'), 0.35)
       path.draw(batch, this.scaleParams, this.rig.position, [c.r, c.g, c.b], alpha, (isSelected ? 0.75 : 0.35) * ratio, this.tier.orbitStride)
     }
+    const selected = state.selected ? this.world.states.get(state.selected.split('/')[0]) ?? null : null
+    this.guides.draw(batch, {
+      world: this.world, scale: this.scaleParams, camera: this.rig.position, ratio, settings: o, target: focus, selected, measure: state.measure, event: state.event, ms: this.clock.ms,
+      project: (rel) => this.toScreen(rel), radiusOnScreen: (id) => { const p = this.screen.get(id); return p?.visible ? p.r : 0 },
+    })
     batch.end()
   }
 
@@ -568,10 +619,12 @@ export class Engine {
       const fill = p.r > this.height * 0.3 && !selected
       out.push({
         id: s.body.id, text: show && !fill ? s.body.name : '', x: p.x, y: p.y, r: p.r, color: s.body.look.color, alpha, selected, dot: p.r < 1.6,
+        sub: show && !fill && o.distances && kind !== 'star' ? (s.parent ? km(len(s.rel)) : distance(len(s.pos))) : undefined,
         priority: selected ? 1e9 : kind === 'star' ? 1e8 : (kind === 'moon' ? 0 : 1e6) + s.body.radii[0], size: kind === 'moon' ? 12 : 13,
       })
     }
     this.placeMarks(state, out)
+    out.push(...this.guides.marks)
     return out
   }
 

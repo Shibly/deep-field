@@ -1,5 +1,5 @@
 import { type ReactNode, useDeferredValue, useMemo, useState } from 'react'
-import { Flame, Layers2, LocateFixed, Rocket, Tornado } from 'lucide-react'
+import { Flame, Layers2, LocateFixed, Orbit, Rocket, Ruler, Scale, Tornado } from 'lucide-react'
 import { CORE_BODIES } from '../data/bodies.ts'
 import { type Group, type Line, describe } from '../data/describe.ts'
 import { typeOf } from '../data/derive.ts'
@@ -90,6 +90,18 @@ function Lens({ id }: { id: string }) {
   )
 }
 
+/** Actions that work for any body. */
+function Tools({ id, orbit }: { id: string; orbit: boolean }) {
+  const { settings, setSetting, compare, set } = useStore()
+  return (
+    <div className="tools">
+      <button type="button" className="button" onClick={() => set({ measure: { a: id, b: null }, event: null })}><Ruler size={16} strokeWidth={1.6} aria-hidden />Measure</button>
+      <button type="button" className="button" onClick={() => set({ compare: compare.includes(id) ? compare : [id, ...compare].slice(0, 6), dialog: 'compare' })}><Scale size={16} strokeWidth={1.6} aria-hidden />Compare</button>
+      {orbit && <button type="button" className="button" aria-pressed={settings.orbitDetails} onClick={() => setSetting('orbitDetails', !settings.orbitDetails)}><Orbit size={16} strokeWidth={1.6} aria-hidden />Orbit</button>}
+    </div>
+  )
+}
+
 const Links = ({ items }: { items: { id: string; name: string; note?: string }[] }) => (
   <ul className="links">{items.map((i) => <li key={i.id}><button type="button" onClick={() => go(i.id)}><span>{i.name}</span>{i.note && <small>{i.note}</small>}</button></li>)}</ul>
 )
@@ -145,6 +157,7 @@ function BodyPanel({ id, place }: { id: string; place?: string }) {
           {feature ? <p className="lead">{feature.note}</p> : f ? <p className="lead">{f.intro}</p> : probe ? <p className="lead">{probe.note}</p> : <p className="lead">{plainIntro(b)}</p>}
           {focus !== id && !hidden && <button type="button" className="button wide primary" onClick={() => go(place ?? id)}><LocateFixed size={16} strokeWidth={1.6} aria-hidden />Go to {b.name}</button>}
           {hidden && <p className="note">Not launched yet on this date. <button type="button" className="link" onClick={() => { const m = probe ?? MISSIONS[0]; e.clock.glide(isoMs(m.targets[0]?.when ?? m.launched)) }}>Go to its first encounter</button></p>}
+          {!feature && !hidden && <Tools id={id} orbit={!!d.orbit} />}
           {!feature && <Lens id={id} />}
           {!feature && <Gallery id={id} />}
           <input type="search" className="panel-filter" value={query} onChange={(ev) => setQuery(ev.target.value)} placeholder={`Find in ${b.name}`} aria-label={`Find in ${b.name}`} />

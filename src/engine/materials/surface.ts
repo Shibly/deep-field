@@ -11,6 +11,8 @@ export interface SurfaceUniforms {
   occluders: { array: Vector4[] }
   occluderCount: { value: number }
   sunAngle: { value: number }
+  /** Sunlight bent into the shadow by the air of the body casting it, 0 or 1. */
+  bent: { value: number }
   /** Drawn equatorial radius, scene units. */
   radius: { value: number }
   cloudShift: { value: number }
@@ -37,7 +39,7 @@ export interface SurfaceMaterial {
 export function createSurfaceMaterial(look: Look, blank: Texture, flatNormal: Texture, clear: Texture, clearStrip: Texture): SurfaceMaterial {
   const u = {
     sun: t.uniform(new Vector3(1, 0, 0)), pole: t.uniform(new Vector3(0, 1, 0)), gain: t.uniform(look.gain ?? 1), fill: t.uniform(0),
-    occluders: t.uniformArray(Array.from({ length: MAX_OCCLUDERS }, () => new Vector4())), occluderCount: t.uniform(0, 'int'), sunAngle: t.uniform(0.00465),
+    occluders: t.uniformArray(Array.from({ length: MAX_OCCLUDERS }, () => new Vector4())), occluderCount: t.uniform(0, 'int'), sunAngle: t.uniform(0.00465), bent: t.uniform(0),
     radius: t.uniform(1), cloudShift: t.uniform(0), clouds: t.uniform(1), flow: t.uniform(0), heat: t.uniform(0), storm: t.uniform(0), drift: t.uniform(0),
     ringRange: t.uniform(new Vector2(1, 2)), ringOn: t.uniform(0), shadows: t.uniform(1), relief: t.uniform(1),
   } as N
@@ -111,7 +113,9 @@ export function createSurfaceMaterial(look: Look, blank: Texture, flatNormal: Te
 
   let lit: N
   let extra: N = t.vec3(0)
-  let sunlight: N = t.vec3(visible)
+  // Earth's air bends red light into its own shadow. The real glow is thousands of times dimmer than
+  // moonlight; it is lifted here the way the eye and a long exposure do.
+  let sunlight: N = t.vec3(visible).add(t.vec3(0.15, 0.042, 0.016).mul(u.bent).mul(t.pow(t.float(1).sub(visible), 6)))
 
   if (look.atmosphere) {
     const { rayleigh, mie, hr } = look.atmosphere

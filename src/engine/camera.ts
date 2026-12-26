@@ -125,7 +125,6 @@ export class CameraRig {
     this.cut()
   }
 
-  setZoomFov(fov: number) { this.goal.fov = fov }
 
   /** A hand on the controls ends the flight early instead of fighting it. */
   private cut() { if (this.flight && this.flight.t > 0.55) this.flight = null }
@@ -141,6 +140,15 @@ export class CameraRig {
     this.yaw = this.goal.yaw; this.pitch = this.goal.pitch
     this.flyVelocity = [0, 0, 0]
     this.mode = 'fly'
+  }
+
+  /** Free flight as numbers, with the offset in scene units, which holds because a saved view brings its scale back too. */
+  flightState() { return { target: this.target, offset: this.flyOffset, yaw: this.goal.yaw, pitch: this.goal.pitch, fov: this.goal.fov } }
+  restoreFlight(world: World, f: { target: string; offset: Vec3; yaw: number; pitch: number; fov: number }) {
+    this.flyTo(world, { target: f.target, fov: f.fov }, 0)
+    this.position = add(world.get(f.target).drawn, f.offset)
+    this.enterFly(world)
+    this.goal.yaw = this.yaw = f.yaw; this.goal.pitch = this.pitch = f.pitch
   }
 
   /** Back to orbiting whatever is nearest in proportion to its size, so no one is stranded. */

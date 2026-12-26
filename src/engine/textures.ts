@@ -62,7 +62,8 @@ export class TextureStore {
     return undefined
   }
 
-  request(name: string, size: number): Promise<Texture | null> {
+  /** `keep` is for maps that stay on screen without being asked for again, such as the sky. */
+  request(name: string, size: number, keep = false): Promise<Texture | null> {
     const key = `${size}/${name}`
     const have = this.cache.get(key)
     if (have) return Promise.resolve(have.texture)
@@ -71,7 +72,7 @@ export class TextureStore {
       this.pendingCount++
       p = this.load(name, size)
         .then((texture) => {
-          this.cache.set(key, { texture, size, used: performance.now(), bytes: size * (size / 2) * (size === 8192 ? 1 : 4) * 1.33 })
+          this.cache.set(key, { texture, size, used: keep ? Infinity : performance.now(), bytes: size * (size / 2) * (size === 8192 ? 1 : 4) * 1.33 })
           return texture
         })
         .catch(() => null)

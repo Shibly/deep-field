@@ -9,6 +9,9 @@ const PLACEHOLDER_PC = 1000
 
 const TINT: Record<DeepSky['kind'], [number, number, number]> = { galaxy: [0.86, 0.84, 0.95], group: [0.86, 0.84, 0.95], open: [0.72, 0.84, 1], globular: [1, 0.88, 0.68], nebula: [1, 0.46, 0.5], planetary: [0.42, 0.95, 0.85], remnant: [0.72, 0.62, 1] }
 
+/** Dust lit by blue stars, though the catalogue does not class it so. */
+const BLUE = new Set(['NGC 1432', 'NGC 1435'])
+
 export interface GlowPlace { at: Vec3; radius: number }
 /** Position from the Sun in parsecs along J2000 ecliptic axes, and true radius from the apparent size. */
 export function placeOf(d: DeepSky): GlowPlace {
@@ -47,10 +50,11 @@ export class GlowField {
       }
       // Gas gets a cloudy texture; the number picks a different piece of noise for each object.
       if (d.kind === 'nebula' || d.kind === 'remnant') u[i * 4] = 1 + (i % 97)
-      const c = d.kind === 'galaxy' && /^(E|S0|cD)/.test(d.hubble ?? '') ? [1, 0.86, 0.68] : TINT[d.kind]
+      const c = d.kind === 'galaxy' && /^(E|S0|cD)/.test(d.hubble ?? '') ? [1, 0.86, 0.68] : d.type === 'RfN' || BLUE.has(d.code) ? [0.5, 0.68, 1] : TINT[d.kind]
       // Surface brightness decides how solid the patch looks.
       const area = Math.max(0.05, (d.major ?? 1) * (d.minor ?? d.major ?? 1)), sb = (d.mag ?? 10) + 2.5 * Math.log10(area)
-      tint.set([c[0], c[1], c[2], d.type === 'DrkN' ? 0 : Math.max(0.1, Math.min(1, 1.15 - (sb - 9) * 0.12))], i * 4)
+      // An open cluster is its stars, which are drawn one by one, so it only gets a faint haze.
+      tint.set([c[0], c[1], c[2], d.type === 'DrkN' ? 0 : Math.max(0.1, Math.min(1, 1.15 - (sb - 9) * 0.12)) * (d.kind === 'open' ? 0.05 : 1)], i * 4)
     })
     const g = new InstancedBufferGeometry()
     g.setAttribute('position', new BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3))

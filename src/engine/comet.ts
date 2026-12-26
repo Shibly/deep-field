@@ -18,13 +18,15 @@ export class CometView {
   readonly group = new Group()
   private readonly strength = t.uniform(0)
   private readonly time = t.uniform(0)
+  /** Dims the light as the viewer enters the coma, which is thin gas: from beside the nucleus the sky stays dark. */
+  private readonly near = t.uniform(1)
   private readonly parts: { mesh: Mesh; dust: boolean }[] = []
   private readonly coma: Mesh
 
   constructor() {
     const glow = new MeshBasicNodeMaterial()
     const r = t.uv().sub(0.5).mul(2).length()
-    glow.colorNode = t.vec4(t.vec3(0.55, 0.9, 0.86).mul(t.pow(t.max(r.oneMinus(), 0), 3.2)).mul(1.1).add(t.vec3(1, 0.95, 0.85).mul(t.exp(r.mul(-14))).mul(1.4)).mul(this.strength), 1)
+    glow.colorNode = t.vec4(t.vec3(0.55, 0.9, 0.86).mul(t.pow(t.max(r.oneMinus(), 0), 3.2)).mul(1.1).add(t.vec3(1, 0.95, 0.85).mul(t.exp(r.mul(-14))).mul(1.4)).mul(this.strength).mul(this.near), 1)
     this.coma = new Mesh(DISC, glow)
     this.group.add(this.coma)
     for (const dust of [true, false]) {
@@ -37,7 +39,7 @@ export class CometView {
       const streaks = fbm(t.vec3(w.sub(centre).div(spread).mul(dust ? 2 : 5), u.mul(dust ? 1.5 : 3).sub(this.time.mul(dust ? 0.05 : 0.4)), dust ? 3 : 7), 4).mul(dust ? 0.5 : 0.95).add(dust ? 0.6 : 0.3)
       const along = t.pow(u.oneMinus(), dust ? 1.7 : 1.3).mul(t.smoothstep(0, 0.02, u)).div(spread.add(0.12)).mul(0.13)
       const color = dust ? t.vec3(1, 0.88, 0.7) : t.vec3(0.36, 0.62, 1)
-      mat.colorNode = t.vec4(color.mul(across).mul(streaks).mul(along).mul(this.strength).mul(dust ? 1.5 : 1.25), 1)
+      mat.colorNode = t.vec4(color.mul(across).mul(streaks).mul(along).mul(this.strength).mul(this.near).mul(dust ? 1.5 : 1.25), 1)
       const mesh = new Mesh(QUAD, mat)
       this.parts.push({ mesh, dust })
       this.group.add(mesh)
@@ -59,7 +61,9 @@ export class CometView {
     const rel = sub(s.drawn, camera)
     toThree(rel, this.coma.position)
     this.coma.lookAt(0, 0, 0)
-    this.coma.scale.setScalar(drawnRadius(params, 26_000 * active + 200))
+    const reach = drawnRadius(params, 26_000 * active + 200)
+    this.coma.scale.setScalar(reach)
+    this.near.value = 0.016 + 0.984 * Math.min(1, len(rel) / (reach * 1.6)) ** 1.4
     const away = norm(s.pos)
     // The dust lags behind: opposite the motion across the Sun line.
     const side = norm(sub(velocity, scale(away, dot(velocity, away))))

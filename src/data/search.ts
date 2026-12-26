@@ -3,6 +3,7 @@ import { type Catalogue, CLASS_NAMES, PROBE_NAMES } from './catalogue.ts'
 import { typeOf } from './derive.ts'
 import { FEATURES } from './features.ts'
 import { MISSIONS } from './missions.ts'
+import { TOURS } from './tours.ts'
 import { type SkyData, codeName, deepName, kindName, starDesignation, starName } from './skydata.ts'
 
 export interface Entry { id: string; name: string; detail: string; group: string; keys: string; weight: number }
@@ -18,6 +19,7 @@ export function buildIndex(c: Catalogue | null, sky: SkyData | null = null): Ent
   out.push(entry('saturn-rings', 'Saturn’s rings', 'Fly among the ice', 'Planets', 7))
   for (const f of FEATURES) out.push(entry(f.id, f.name, `${f.kind} on ${f.body === 'moon' ? 'the Moon' : nameOf(f.body)}`, 'Places', 6))
   for (const m of MISSIONS) out.push(entry(m.probe ?? `mission:${m.id}`, m.name, `${m.agency}, ${m.launched.slice(0, 4)}`, 'Missions', 5, m.targets.map((t) => t.body).join(' ')))
+  for (const t of TOURS) out.push(entry(`tour:${t.id}`, t.name, 'Guided tour', 'Tours', 5, 'tour'))
   if (sky) {
     out.push(entry('dso:galaxy', 'Milky Way', 'Our galaxy, from outside', 'Galaxies', 8))
     for (const k of sky.constellations) out.push(entry(`con:${k.id}`, k.name, `Constellation, ${k.en}`, 'Constellations', 6, k.en))

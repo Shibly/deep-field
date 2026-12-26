@@ -2,10 +2,12 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { useShallow } from 'zustand/react/shallow'
 import type { ScaleMode } from '../engine/scale.ts'
+import type { ViewPose } from '../engine/camera.ts'
+import type { Vec3 } from '../ephemeris/vec.ts'
 import type { SkyEvent } from '../ephemeris/events.ts'
 
 export type Mode = 'solar' | 'sky' | 'deep'
-export type LeftTab = 'objects' | 'events'
+export type LeftTab = 'objects' | 'events' | 'tours'
 /** Where the observer stands. Latitude and longitude in degrees, east positive. */
 export interface Place { body: string; lat: number; lon: number; name: string; zone?: string }
 /** What the sky view points at, for the compass and the readout. */
@@ -64,6 +66,27 @@ export const DEFAULT_SETTINGS: Settings = {
 /** Special ways of looking at one body. They reset on reload. */
 export interface Lenses { heat: boolean; bare: boolean; storm: boolean }
 
+/** A viewpoint to come back to: place, direction, moment and scale. */
+export interface SavedView {
+  id: string
+  name: string
+  thumb: string
+  ms: number
+  mode: Mode
+  scale: ScaleMode
+  selected: string | null
+  place: Place
+  camera: CameraRecord
+}
+export type CameraRecord =
+  | { kind: 'orbit'; pose: ViewPose }
+  | { kind: 'fly'; target: string; offset: Vec3; yaw: number; pitch: number; fov: number }
+  | { kind: 'sky'; az: number; alt: number; fov: number; tracked: string | null }
+  | { kind: 'deep'; target: Vec3; tracked: string; yaw: number; pitch: number; distance: number }
+
+/** What a tour changed, so leaving it puts everything back. */
+export interface BeforeTour { layers: Partial<Settings>; scale: ScaleMode; leftOpen: boolean; rightOpen: boolean; ms: number; rate: number; playing: boolean; place: Place }
+
 export interface AppState {
   mode: Mode
   /** A mode change is under way. */
@@ -98,12 +121,15 @@ export interface AppState {
   rightOpen: boolean
   leftWidth: number
   rightWidth: number
-  dialog: 'search' | 'settings' | 'compare' | null
+  dialog: 'search' | 'settings' | 'compare' | 'model' | null
   leftTab: LeftTab
   /** Event on show, with its caption and lines of sight. */
   event: SkyEvent | null
   /** Two bodies being measured. The second is empty while it is being chosen. */
   measure: { a: string; b: string | null } | null
+  tour: { id: string; step: number; playing: boolean } | null
+  before: BeforeTour | null
+  views: SavedView[]
   compare: string[]
   renderer: 'WebGPU' | 'WebGL 2' | null
   ready: boolean
@@ -121,14 +147,14 @@ export const useStore = create<AppState>()(
     (set) => ({
       mode: 'solar', travelling: false, veil: false, place: GREENWICH, homePlace: GREENWICH, aim: null, fromSun: 0, selected: null, focus: 'sun', flying: false, nowMs: Date.now(), playing: true, rate: 1, scale: 'cinematic',
       quality: 'auto', activeQuality: 'high', settings: DEFAULT_SETTINGS, lenses: { heat: false, bare: false, storm: false }, catalogueReady: false, immersive: false, leftOpen: true, rightOpen: true, leftWidth: 272, rightWidth: 372,
-      dialog: null, leftTab: 'objects', event: null, measure: null, compare: ['earth', 'mars', 'venus', 'jupiter'], renderer: null, ready: false, failure: null, notice: null,
+      dialog: null, leftTab: 'objects', event: null, measure: null, tour: null, before: null, views: [], compare: ['earth', 'mars', 'venus', 'jupiter'], renderer: null, ready: false, failure: null, notice: null,
       set: (patch) => set(patch),
       setSetting: (key, value) => set((s) => ({ settings: { ...s.settings, [key]: value } })),
     }),
     {
       name: 'meridian',
       version: 1,
-      partialize: (s) => ({ settings: s.settings, scale: s.scale, quality: s.quality, leftOpen: s.leftOpen, rightOpen: s.rightOpen, leftWidth: s.leftWidth, rightWidth: s.rightWidth, compare: s.compare, homePlace: s.homePlace }),
+      partialize: (s) => ({ settings: { ...s.settings, ...s.before?.layers }, scale: s.before?.scale ?? s.scale, quality: s.quality, leftOpen: s.before?.leftOpen ?? s.leftOpen, rightOpen: s.before?.rightOpen ?? s.rightOpen, views: s.views, leftWidth: s.leftWidth, rightWidth: s.rightWidth, compare: s.compare, homePlace: s.homePlace }),
       merge: (saved, now) => {
         const p = (saved ?? {}) as Partial<AppState>
         return { ...now, ...p, place: p.homePlace ?? now.place, settings: { ...now.settings, ...p.settings } }

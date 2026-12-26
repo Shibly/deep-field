@@ -5,7 +5,7 @@ import { CLOCK_MAX, CLOCK_MIN, MOONS_TESTED, PLANETS_TESTED, msFromCalendar } fr
 import { usePick, useStore } from '../state/store.ts'
 import { engine } from './engineRef.ts'
 import { MONTHS, dateParts, dateText, timeText } from './format.ts'
-import { IconButton, Popover } from './parts.tsx'
+import { IconButton, PHONE, Popover } from './parts.tsx'
 import { Ruler } from './ruler.ts'
 import { loadEvents } from './useEvents.ts'
 
@@ -18,9 +18,14 @@ function step(dir: 1 | -1) {
   if (next) setRate(sign * next.rate)
 }
 
-function rateText(rate: number) {
-  const known = RATES.find((r) => r.rate === Math.abs(rate))
-  const label = known ? known.label : `${new Intl.NumberFormat('en', { maximumSignificantDigits: 3 }).format(Math.abs(rate))}× real time`
+const STEPS = [['year', 31_556_952], ['month', 2_629_746], ['week', 604_800], ['day', 86_400], ['hour', 3600], ['minute', 60], ['second', 1]] as const
+
+export function rateText(rate: number) {
+  const abs = Math.abs(rate), known = RATES.find((r) => r.rate === abs)
+  // The largest unit that divides evenly, or failing that the largest that fits.
+  const [unit, size] = STEPS.find(([, s]) => abs >= s && Number.isInteger(abs / s)) ?? STEPS.find(([, s]) => abs >= s) ?? STEPS[6]
+  const n = new Intl.NumberFormat('en', { maximumSignificantDigits: 3 }).format(abs / size)
+  const label = known ? known.label : `${n} ${unit}${n === '1' ? '' : 's'} per second`
   return rate < 0 ? (label === 'Real time' ? 'Real time, reversed' : `${label}, reversed`) : label
 }
 
@@ -115,14 +120,14 @@ function TimeRuler() {
 }
 
 export function TimeBar() {
-  const { playing, rate, nowMs } = usePick('playing', 'rate', 'nowMs')
+  const { playing, rate, nowMs, tour } = usePick('playing', 'rate', 'nowMs', 'tour')
   const year = dateParts(nowMs).year
   // Marks on the ruler for this year and the next, unless years are flying past.
   useEffect(() => { if (Math.abs(rate) > 2_700_000) return; const t = setTimeout(() => { void loadEvents(year); if (year < 4999) void loadEvents(year + 1) }, 700); return () => clearTimeout(t) }, [year, rate])
   const fast = Math.abs(rate) >= 604_800 && playing
   const outside = nowMs < PLANETS_TESTED[0] || nowMs > PLANETS_TESTED[1]
   const oldMoons = nowMs < MOONS_TESTED[0] || nowMs > MOONS_TESTED[1]
-  const note = outside ? 'Beyond the years checked against JPL, positions are extrapolated' : fast ? 'Quick spins and moons are held still at this speed' : oldMoons ? 'Moon positions are approximate before 1950 and after 2050' : null
+  const note = tour && matchMedia(PHONE).matches ? null : outside ? 'Beyond the years checked against JPL, positions are extrapolated' : fast ? 'Quick spins and moons are held still at this speed' : oldMoons ? 'Moon positions are approximate before 1950 and after 2050' : null
   return (
     <div className="timebar">
       <TimeRuler />

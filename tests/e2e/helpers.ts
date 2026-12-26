@@ -26,8 +26,9 @@ export async function open(page: Page, info: TestInfo, extra = '') {
 /** Where a body is drawn on the page. */
 export async function spot(page: Page, id: string): Promise<{ x: number; y: number }> {
   const at = () => page.evaluate((i) => { const p = (window.meridian as any).screen.get(i); return p && { x: p.x as number, y: p.y as number } }, id)
-  let last = await at()
-  await expect.poll(async () => { const now = await at(), moved = !last || !now ? 99 : Math.hypot(now.x - last.x, now.y - last.y); last = now; return moved }, { timeout: 15_000, intervals: [250] }).toBeLessThan(0.5)
+  // Still for three looks in a row, so a flight about to start is not taken for one that ended.
+  let last = await at(), still = 0
+  await expect.poll(async () => { const now = await at(), moved = !last || !now ? 99 : Math.hypot(now.x - last.x, now.y - last.y); last = now; still = moved < 0.5 ? still + 1 : 0; return still }, { timeout: 15_000, intervals: [250] }).toBeGreaterThan(2)
   return last!
 }
 

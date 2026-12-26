@@ -68,7 +68,8 @@ export class Planetarium {
   sunAlt = -90
   /** How far the bright sky drowns lines and names, 1 at night. */
   private wash = 1
-  private showing = 1
+  /** Share of the Sun not hidden by a nearer world. */
+  showing = 1
   private readonly world: World
   private readonly sky: Sky
   readonly data: SkyData

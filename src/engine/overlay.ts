@@ -30,6 +30,8 @@ export class Overlay {
   /** Clickable label boxes from the last frame. */
   boxes: { id: string; x: number; y: number; w: number; h: number; passive?: boolean }[] = []
   private dpr = 1
+  /** Screen area kept free of names, for captions. */
+  reserved: { x: number; y: number; w: number; h: number } | null = null
 
   constructor() {
     this.canvas.className = 'overlay'
@@ -55,7 +57,7 @@ export class Overlay {
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
     g.clearRect(0, 0, w, h)
     extra?.(g)
-    this.boxes = []
+    this.boxes = this.reserved ? [{ id: '', ...this.reserved, passive: true }] : []
     marks.sort((a, b) => b.priority - a.priority)
     g.textBaseline = 'middle'
     for (const m of marks) {

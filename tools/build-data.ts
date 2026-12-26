@@ -223,6 +223,7 @@ const published: Record<string, number | null> = {
   'ESO097-013': 4_200_000, // Tully et al. 2009
   C041: 47, Mel111: 86, C014: 2_340, // Gaia Collaboration, Babusiaux et al. 2018
   'NGC 1432': 136, 'NGC 1435': 136, 'IC 349': 136, // In front of or among the Pleiades, Gaia
+  'NGC 1976': 414, 'NGC 1982': 414, // Menten et al. 2007, radio parallax
   'IC 434': 400, B033: 400, 'NGC 2024': 400, 'IC 4604': 139, // Zucker et al. 2019, 2020
   'NGC 6960': 735, 'NGC 6992': 735, 'NGC 6995': 735, // Fesen et al. 2018
   'NGC 3372': 2_350, 'NGC 2237': 1_500, 'NGC 2238': 1_500, // Shull et al. 2021; Muzic et al. 2022

@@ -71,12 +71,17 @@ export function physicalLines(s: BodyState, orbit: Orbit | null): Group {
 
 const normalOf = (o: Orbit): Vec3 => cross(o.toPeri, o.ahead)
 
+/** Days for one whole orbit, timed over a real lap where the path is known rather than read off the orbit of this moment. */
+export function lapDays(s: BodyState, o: Orbit, ms: number): number {
+  return Number.isFinite(o.periodDays) ? (s.body.motion.kind === 'elements' || s.body.motion.kind === 'table' ? o.periodDays : (orbitPeriod(s.body, ms, o.periodDays * 86_400_000) || 0) / 86_400_000 || o.periodDays) : Infinity
+}
+
 export function orbitLines(s: BodyState, o: Orbit, ms: number): Group {
   const sun = !s.parent, around = s.parent ? s.parent.body.name : 'the Sun'
   const far = sun ? 'Farthest from the Sun' : `Farthest from ${around}`, near = sun ? 'Closest to the Sun' : `Closest to ${around}`
   const d = (m: number) => (sun ? `${num(m / AU, 5)} au` : km(m))
   // Timed over real laps where the motion allows, since the momentary ellipse wobbles.
-  const lap = Number.isFinite(o.periodDays) ? (s.body.motion.kind === 'elements' || s.body.motion.kind === 'table' ? o.periodDays : (orbitPeriod(s.body, ms, o.periodDays * 86_400_000) || 0) / 86_400_000 || o.periodDays) : Infinity
+  const lap = lapDays(s, o, ms)
   const src = s.body.motion.kind === 'elements' ? 'JPL Small-Body Database elements' : JPL
   const L = (label: string, value: string, help?: string): Line => ({ label, value, source: src, help })
   return {

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CalendarDays, ChevronDown, PanelLeft, PanelRight, Ruler, Scale, Search, Settings } from 'lucide-react'
+import { CalendarDays, ChevronDown, Orbit, PanelLeft, PanelRight, Route, Ruler, Scale, Search, Settings } from 'lucide-react'
 import { type LeftTab, type Mode, usePick, useStore } from '../state/store.ts'
 import { engine } from './engineRef.ts'
 import { IconButton, PHONE, Popover, useMedia } from './parts.tsx'
@@ -18,8 +18,10 @@ function Explore({ phone }: { phone: boolean }) {
   const open = (leftTab: LeftTab) => set({ leftTab, leftOpen: true, ...(phone && { rightOpen: false }) })
   const measure = () => set({ measure: { a: selected && !/[:/]/.test(selected) ? selected : 'earth', b: null }, event: null, ...(phone && { leftOpen: false, rightOpen: false }) })
   const items = [
+    { icon: Route, name: 'Guided tours', run: () => open('tours') },
     { icon: CalendarDays, name: 'Eclipses and other events', run: () => open('events') },
     { icon: Scale, name: 'Compare worlds', run: () => set({ dialog: 'compare' }) },
+    { icon: Orbit, name: 'Build a scale model', run: () => set({ dialog: 'model' }) },
     { icon: Ruler, name: 'Measure a distance', run: () => { if (useStore.getState().mode !== 'solar') void engine()?.travel('solar').then(() => measure()); else measure() } },
   ]
   return (

@@ -25,6 +25,10 @@ export interface RingBand { inner: number; outer: number; opacity: number; color
 
 export interface Look {
   color: string
+  /** Ground colour of a body without a map, where `color` only marks its class. */
+  tint?: string
+  /** Measured reddening of a body without a map: how much its reflectance climbs per 100 nm, as a fraction of its value at 550 nm. */
+  redness?: number
   texture?: string
   /** Ground map shown when the atmosphere is taken away. */
   surface?: string
@@ -56,6 +60,8 @@ export interface Body {
   parent?: string
   motion: Motion
   /** Semi-axes in km: toward longitude 0, toward 90 E, toward the pole. */
+  /** Two touching ellipsoids, for bodies known to be a pair: centre and half-widths in km along the body's axes. */
+  lobes?: { at: [number, number, number]; radii: [number, number, number] }[]
   radii: [number, number, number]
   /** True when the radius is inferred from brightness instead of measured. */
   radiusEstimated?: boolean

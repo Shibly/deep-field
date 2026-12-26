@@ -8,7 +8,8 @@ import { GALAXY_ID, loadSkyData, skyData, skyDirection } from '../data/skydata.t
 import type { SkyEvent } from '../ephemeris/events.ts'
 import { heliocentricPosition, relativePosition } from '../ephemeris/system.ts'
 import { AU, DEG, type Vec3, add, dot, len, norm, scale, sub } from '../ephemeris/vec.ts'
-import { type AppState, type Mode, type Place, type Quality, useStore } from '../state/store.ts'
+import type { Shot } from '../data/tours.ts'
+import { type AppState, type CameraRecord, type Mode, type Place, type Quality, type SavedView, useStore } from '../state/store.ts'
 import { distance, km } from '../ui/format.ts'
 import { BodyView, type ViewOptions } from './bodyView.ts'
 import { CameraRig, type ViewPose } from './camera.ts'
@@ -18,6 +19,7 @@ import { SmallCloud } from './cloud.ts'
 import { CometView } from './comet.ts'
 import { RING_POINT, RingField, ringPoint } from './ringField.ts'
 import { toThree } from './frame.ts'
+import { drawFlare } from './flare.ts'
 import { Input } from './input.ts'
 import { LineBatch, type PointBatch } from './lines.ts'
 import { OrbitPath } from './orbits.ts'
@@ -103,6 +105,10 @@ export class Engine {
   private home: ViewPose | null = null
   private figures: ReturnType<typeof figureLines> | null = null
   private journey = 0
+  private snap: ((picture: string) => void) | null = null
+  /** A slow turn while a tour rests on something, radians a second. A hand on the scene ends it. */
+  drift = 0
+  private flare = 0
   private waits: { until: number; done: () => void }[] = []
   /** Date at which a replay stops by itself. */
   private until: { ms: number; rate: number } | null = null
@@ -158,10 +164,10 @@ export class Engine {
     if (!sky) return
     this.sky = sky
     this.scene.add(sky.bright.mesh)
-    const small = await this.textures.request('milky-way', 2048)
+    const small = await this.textures.request('milky-way', 2048, true)
     if (small) { sky.setMap(small); this.scene.add(sky.milkyWay) }
     if (this.tier.faintStars) { const f = await sky.loadFaint().catch(() => null); if (f) this.scene.add(f.mesh) }
-    if (this.tier.maxTexture >= 4096) { const big = await this.textures.request('milky-way', 4096); if (big) sky.setMap(big) }
+    if (this.tier.maxTexture >= 4096) { const big = await this.textures.request('milky-way', 4096, true); if (big) sky.setMap(big) }
   }
 
   /** Builds the planetarium the first time someone looks up. */
@@ -468,6 +474,137 @@ export class Engine {
     else this.overview()
   }
 
+  /** Changes view, moment and scale behind a brief blackout, for jumps too large to fly through. */
+  private async cut(to: Mode, ms: number, live: () => boolean, scaleMode?: ScaleMode, place?: Place): Promise<boolean> {
+    const found = to === 'sky' ? await this.needPlanetarium() : to === 'deep' ? await this.needDeep() : true
+    if (!live()) return false
+    if (!found) { useStore.setState({ notice: 'The star catalogue could not be loaded. Check the connection and try again.' }); return false }
+    useStore.setState({ veil: true, travelling: false })
+    await this.wait(0.45)
+    if (!live()) return false
+    if (this.rig.mode === 'fly') this.rig.leaveFly(this.world)
+    if (place) useStore.setState({ place })
+    this.clock.set(ms)
+    if (scaleMode) useStore.setState({ scale: scaleMode })
+    if (to !== this.mode) this.setMode(to)
+    this.morph = null
+    this.scaleParams = SCALES[to === 'solar' ? useStore.getState().scale : 'scientific']
+    this.world.update(this.clock.ms, this.scaleParams)
+    if (to === 'sky') { this.standAt(useStore.getState().place); this.planetarium!.stand() }
+    return true
+  }
+
+  /** Carries out one stop of a tour. Resolves true on arrival, false when something else took over. */
+  async show(shot: Shot, seconds = 3.2): Promise<boolean> {
+    let trip = ++this.journey
+    const live = () => trip === this.journey && this.running
+    this.until = null
+    this.drift = 0
+    useStore.setState({ veil: false })
+    const to = shot.mode ?? 'solar', ms = shot.date ? Date.parse(shot.date) : this.clock.ms
+    const far = Math.abs(ms - this.clock.ms) > 10 * 86_400_000 || (shot.place !== undefined && to === 'sky')
+    if (far) { if (!(await this.cut(to, ms, live, shot.scale, shot.place))) return false; seconds = 0 }
+    else {
+      // Framing needs the bodies where they will be, so the clock arrives first.
+      if (shot.date) { useStore.setState({ playing: false }); this.clock.glide(ms, 1.2); await this.wait(1.3); if (!live()) return false }
+      if (to !== this.mode) {
+        const going = this.travel(to, to === 'solar' ? undefined : shot.at)
+        trip = this.journey
+        await going
+        if (!live() || this.mode !== to) return false
+      }
+      if (shot.scale && shot.scale !== useStore.getState().scale) { useStore.setState({ scale: shot.scale }); await this.wait(1.9); if (!live()) return false }
+    }
+    const mark = shot.mark === undefined ? shot.at ?? null : shot.mark
+    this.select(mark)
+    useStore.setState({ lenses: { heat: false, storm: false, bare: shot.bare ?? false } })
+    if (to === 'deep') { this.deep!.goTo(shot.at ?? 'sun', seconds && 5, shot.distance); seconds = seconds && 5 }
+    else if (to === 'sky') { if (shot.at) this.planetarium!.look(shot.at, false, seconds && 2, shot.fov && shot.fov * Math.max(1, Math.min(1.8, (1.25 * this.height) / this.width))) }
+    else this.frameShot(shot, seconds)
+    useStore.setState({ rate: shot.rate || 1, playing: (shot.rate ?? 1) > 0 })
+    await this.wait(far ? 0.15 : seconds * 0.85)
+    if (!live()) return false
+    useStore.setState({ veil: false })
+    if (to === 'solar' && !this.rig.locked && !this.rig.reducedMotion) this.drift = 0.012
+    return true
+  }
+
+  /** Drops whatever journey is under way and leaves the camera where it was heading. */
+  halt() { this.journey++; useStore.setState({ veil: false, travelling: false }) }
+
+  private frameShot(shot: Shot, seconds: number) {
+    const place = FEATURES.find((f) => f.id === shot.at)
+    if (place) { this.visit(place, seconds); return }
+    const tall = Math.max(1, (1.5 * this.height) / this.width)
+    const angle = (d: Vec3) => Math.atan2(d[1], d[0])
+    if (!shot.at) {
+      const aside = shot.beside && this.activate(shot.beside) ? angle(this.world.get(shot.beside).pos) - Math.PI / 2 : undefined
+      const reach = drawnDistance(this.scaleParams, (shot.wide ?? 32) * AU) * 1.5 * tall
+      this.rig.flyTo(this.world, { target: 'sun', yaw: aside ?? this.rig.pose().yaw, pitch: (shot.pitch ?? 24) * DEG, distance: reach / this.world.get('sun').radius }, seconds)
+      useStore.setState({ focus: 'sun', flying: false })
+      return
+    }
+    if (!this.activate(shot.at)) return
+    const s = this.world.get(shot.at), pose: Partial<ViewPose> = {}
+    if (shot.pitch !== undefined) pose.pitch = shot.pitch * DEG
+    if (shot.distance !== undefined) pose.distance = shot.distance * (shot.beside ? tall : Math.min(1.8, tall))
+    const sunward = angle(scale(s.pos, -1))
+    if (shot.turn !== undefined) pose.yaw = sunward + shot.turn * DEG
+    if (shot.from) { const d = norm(sub(this.world.get(shot.from).pos, s.pos)); pose.yaw = angle(d); pose.pitch = Math.asin(d[2]) }
+    // Of the two sides that show both bodies, the one the Sun lights.
+    if (shot.beside) { const a = angle(sub(this.world.get(shot.beside).pos, s.pos)); pose.yaw = Math.cos(a + Math.PI / 2 - sunward) > 0 ? a + Math.PI / 2 : a - Math.PI / 2 }
+    // Height above the equator, on the side the Sun lights, however the planet leans.
+    if (shot.tilt !== undefined) {
+      const p = s.orientation.z, yaw = pose.yaw ?? sunward + 0.85, up = Math.sin(shot.tilt * DEG) * (dot(p, s.pos) < 0 ? 1 : -1)
+      const a = p[0] * Math.cos(yaw) + p[1] * Math.sin(yaw), r = Math.hypot(a, p[2]), mid = Math.atan2(p[2], a), off = Math.acos(Math.max(-1, Math.min(1, up / r)))
+      const wrap = (x: number) => Math.atan2(Math.sin(x), Math.cos(x))
+      pose.yaw = yaw
+      pose.pitch = [wrap(mid - off), wrap(mid + off)].sort((x, y) => Math.abs(x) - Math.abs(y))[0]
+    }
+    this.focus(shot.at, pose, seconds)
+  }
+
+  // Saved viewpoints ------------------------------------------------------------------------------
+
+  /** The current view as numbers, with a small picture of it. */
+  async record(): Promise<Pick<SavedView, 'ms' | 'mode' | 'scale' | 'selected' | 'place' | 'camera' | 'thumb'>> {
+    const { selected, scale: scaleMode, place } = useStore.getState()
+    const p = this.planetarium
+    const camera: CameraRecord = this.mode === 'sky' && p ? { kind: 'sky', ...p.aimed, tracked: p.tracked } : this.mode === 'deep' && this.deep ? { kind: 'deep', ...this.deep.record() }
+      : this.rig.mode === 'fly' ? { kind: 'fly', ...this.rig.flightState() } : { kind: 'orbit', pose: this.rig.pose() }
+    const thumb = await new Promise<string>((done) => { this.snap = done })
+    return { ms: this.clock.ms, mode: this.mode, scale: scaleMode, selected, place, camera, thumb }
+  }
+
+  /** Returns to a saved view, at the moment it was saved. */
+  async restore(v: SavedView) {
+    const trip = ++this.journey
+    const live = () => trip === this.journey && this.running
+    this.until = null
+    this.drift = 0
+    useStore.setState({ playing: false, event: null, measure: null, veil: false })
+    const c = v.camera
+    const far = Math.abs(v.ms - this.clock.ms) > 40 * 86_400_000 || v.mode !== this.mode || c.kind === 'fly' || this.rig.mode === 'fly' || v.scale !== useStore.getState().scale || c.kind === 'sky'
+    if (far) { if (!(await this.cut(v.mode, v.ms, live, v.scale, v.mode === 'sky' ? v.place : undefined))) return } else this.clock.glide(v.ms, 1.6)
+    this.select(v.selected)
+    if (c.kind === 'orbit' && this.activate(c.pose.target)) { this.rig.flyTo(this.world, c.pose, far ? 0 : 2.4); useStore.setState({ focus: c.pose.target, flying: false }) }
+    else if (c.kind === 'fly' && this.activate(c.target)) { this.rig.restoreFlight(this.world, c); useStore.setState({ focus: c.target, flying: true }) }
+    else if (c.kind === 'sky') { this.planetarium!.jump(c.az, c.alt, c.fov); if (c.tracked) this.planetarium!.look(c.tracked, false, 0.01, c.fov) }
+    else if (c.kind === 'deep') this.deep!.restore(c)
+    await this.wait(0.15)
+    if (live()) useStore.setState({ veil: false })
+  }
+
+  private takePicture() {
+    if (!this.snap) return
+    const from = this.renderer.domElement, w = 240, h = 150, k = Math.max(w / from.width, h / from.height)
+    const c = document.createElement('canvas')
+    c.width = w; c.height = h
+    c.getContext('2d')!.drawImage(from, (w - from.width * k) / 2, (h - from.height * k) / 2, from.width * k, from.height * k)
+    this.snap(c.toDataURL('image/webp', 0.72))
+    this.snap = null
+  }
+
   /** Moves the clock to an event and frames what happens there. */
   showEvent(e: SkyEvent, seconds = 2.8) {
     if (this.mode !== 'solar') { this.setMode('solar'); this.home = null }
@@ -515,6 +652,7 @@ export class Engine {
 
   /** Drags the picture by pixels. */
   turn(dx: number, dy: number) {
+    this.drift = 0
     const x = dx / this.height, y = dy / this.height
     if (this.mode === 'sky') this.planetarium?.turn(x, y)
     else if (this.mode === 'deep') this.deep?.turn(x * Math.PI, y * Math.PI)
@@ -522,6 +660,7 @@ export class Engine {
   }
   /** Turns the viewer: right and up are positive. */
   steer(x: number, y: number) {
+    this.drift = 0
     if (this.mode === 'sky') this.planetarium?.turn(-x * 0.5, y * 0.5)
     else if (this.mode === 'deep') this.deep?.turn(x, y)
     else { const k = this.rig.mode === 'fly' ? -1 : 1; this.rig.rotate(x * k, y * k) }
@@ -573,6 +712,7 @@ export class Engine {
     this.clock.tick(dt)
     if (this.until && this.clock.ms >= this.until.ms) { this.until = null; this.clock.playing = false; useStore.setState({ playing: false, rate: 1 }) }
     this.stepScale(dt)
+    if (this.drift && this.mode === 'solar' && !this.rig.flying) this.rig.rotate(-this.drift * dt, 0)
     for (const w of this.waits.filter((x) => this.real >= x.until)) { this.waits.splice(this.waits.indexOf(w), 1); w.done() }
     if (this.mode === 'solar') { this.updateMinors(state); this.emphasise(dt) }
     this.world.update(this.clock.ms, this.scaleParams, this.clock.ms - this.lastMs)
@@ -596,7 +736,11 @@ export class Engine {
     this.updateLines(state)
     this.updateSmall(state, dt)
     this.pipeline.render()
-    this.overlay.draw(this.marks(state), this.width, this.height, this.hovered, sky ? (g) => sky.symbols(g, state.settings, this.width, this.height, this.pixelsPerRadian, this.toView) : undefined)
+    this.takePicture()
+    this.overlay.draw(this.marks(state), this.width, this.height, this.hovered, (g) => {
+      this.lens(g, state, dt)
+      sky?.symbols(g, state.settings, this.width, this.height, this.pixelsPerRadian, this.toView)
+    })
 
     if (now - this.lastPublish > 100) {
       this.lastPublish = now
@@ -746,6 +890,21 @@ export class Engine {
     }
     for (const b of [sky.bright, sky.faint]) if (b) this.batchFrame(b)
     sky.setYear(1970 + this.clock.ms / 31_556_952_000)
+  }
+
+  /** Faint reflections of the Sun inside an imagined lens. They fade behind any world and when the Sun fills the view. */
+  private lens(g: CanvasRenderingContext2D, state: AppState, dt: number) {
+    const p = this.screen.get('sun')
+    const inside = p && p.visible && p.x > 0 && p.x < this.width && p.y > 0 && p.y < this.height
+    let want = state.settings.lensEffects && inside && this.mode !== 'deep' ? 1 : 0
+    if (want && p) {
+      if (this.mode === 'sky') want = this.planetarium!.sunAlt > -0.3 || !state.settings.ground ? this.planetarium!.showing : 0
+      for (const [id, q] of this.screen) if (id !== 'sun' && q.visible && q.r > 2 && q.distance < p.distance && Math.hypot(q.x - p.x, q.y - p.y) < q.r) { want = 0; break }
+      // A Sun reduced to a dot has too little light to scatter.
+      want *= Math.min(1, p.r / 9) / (1 + (p.r / 60) ** 2)
+    }
+    this.flare += (want - this.flare) * (1 - Math.exp(-9 * dt))
+    if (this.flare > 0.01 && p) drawFlare(g, p.x, p.y, this.width, this.height, this.flare)
   }
 
   private batchFrame(b: PointBatch | LineBatch) {

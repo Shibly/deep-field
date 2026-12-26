@@ -5,6 +5,7 @@ import { usePick, useStore } from '../state/store.ts'
 import { engine } from './engineRef.ts'
 import { IconButton, Popover, Switch } from './parts.tsx'
 import { Compass, PlaceButton } from './PlaceControl.tsx'
+import { SavedViews } from './SavedViews.tsx'
 import { LAYERS } from './SettingsDialog.tsx'
 
 export const SCALE_TEXT: Record<ScaleMode, { name: string; short: string; about: string }> = {
@@ -42,6 +43,7 @@ export function ViewControls() {
         <Popover label="Layers" align="end" className="layers" button={(p) => <button type="button" className="icon-button" aria-label="Layers" title="Layers" {...p}><Layers size={18} strokeWidth={1.6} aria-hidden /></button>}>
           {() => (mode === 'solar' ? LAYERS.slice(0, 4) : LAYERS.filter((g) => g.mode === mode)).map((g) => <fieldset key={g.title}><legend>{g.title}</legend>{g.items.map(([k, l]) => <Switch key={k} label={l} checked={settings[k]} onChange={(v) => setSetting(k, v)} />)}</fieldset>)}
         </Popover>
+        <SavedViews />
         <IconButton icon={Maximize2} label="Hide the interface (H)" active={immersive} onClick={() => set({ immersive: true })} />
       </div>
     </div>

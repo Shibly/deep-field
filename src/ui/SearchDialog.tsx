@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { search } from '../data/search.ts'
 import { useStore } from '../state/store.ts'
 import { engine } from './engineRef.ts'
+import { startTour } from './tour.ts'
 import { Modal, PHONE } from './parts.tsx'
 import { useIndex } from './useCatalogue.ts'
 
@@ -15,12 +16,12 @@ export function SearchDialog() {
   const input = useRef<HTMLInputElement>(null), list = useRef<HTMLUListElement>(null)
   const results = useMemo(() => (q.trim() ? search(index, q) : IDEAS.flatMap((id) => index.find((e) => e.id === id) ?? [])), [index, q])
   const close = () => useStore.setState({ dialog: null })
-  const choose = (id: string) => { close(); engine()?.goTo(id); useStore.setState({ rightOpen: true, ...(matchMedia(PHONE).matches && { leftOpen: false }) }) }
+  const choose = (id: string) => { close(); if (id.startsWith('tour:')) { startTour(id.slice(5)); return } engine()?.goTo(id); useStore.setState({ rightOpen: true, ...(matchMedia(PHONE).matches && { leftOpen: false }) }) }
   const move = (i: number) => { const n = Math.max(0, Math.min(results.length - 1, i)); setAt(n); list.current?.children[n]?.scrollIntoView({ block: 'nearest' }) }
   return (
     <Modal label="Search" onClose={close} className="search" focus={input}>
       <input
-        ref={input} type="search" value={q} placeholder="Planets, moons, comets, missions, craters" aria-label="Search everything" role="combobox" aria-expanded aria-controls="found" aria-activedescendant={results[at] ? `found-${at}` : undefined} autoComplete="off" spellCheck={false}
+        ref={input} type="search" value={q} placeholder="Planets, stars, comets, missions, craters" aria-label="Search everything" role="combobox" aria-expanded aria-controls="found" aria-activedescendant={results[at] ? `found-${at}` : undefined} autoComplete="off" spellCheck={false}
         onChange={(e) => { setQ(e.target.value); setAt(0) }}
         onKeyDown={(e) => {
           // Browsers use Escape to empty a search field first, which here would take two presses to leave.

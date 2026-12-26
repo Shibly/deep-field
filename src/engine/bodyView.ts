@@ -1,3 +1,4 @@
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { BufferAttribute, DataTexture, Group, LinearFilter, LinearMipmapLinearFilter, Mesh, PlaneGeometry, Quaternion, RGBAFormat, RingGeometry, SphereGeometry, SRGBColorSpace, type Texture, Vector3 } from 'three/webgpu'
 import type { Look } from '../data/types.ts'
 import { type Vec3, dot, len, scale, sub } from '../ephemeris/vec.ts'
@@ -49,6 +50,21 @@ function bandTexture(ring: NonNullable<Look['ring']>): Texture {
   return t
 }
 
+/** A pair of joined ellipsoids, in units of the body's radii so the usual scaling applies. */
+function pairGeometry(lobes: NonNullable<BodyState['body']['lobes']>, [a, b, c]: [number, number, number]) {
+  return mergeGeometries(lobes.map((l) => {
+    const g = spheres[2].clone(), p = g.attributes.position, n = g.attributes.normal
+    const at = [l.at[0] / a, l.at[2] / c, -l.at[1] / b], r = [l.radii[0] / a, l.radii[2] / c, l.radii[1] / b]
+    for (let i = 0; i < p.count; i++) {
+      const d = [p.getX(i), p.getY(i), p.getZ(i)]
+      p.setXYZ(i, at[0] + d[0] * r[0], at[1] + d[1] * r[1], at[2] + d[2] * r[2])
+      v.set(d[0] / r[0], d[1] / r[1], d[2] / r[2]).normalize()
+      n.setXYZ(i, v.x, v.y, v.z)
+    }
+    return g
+  }))
+}
+
 const q = new Quaternion()
 const v = new Vector3()
 
@@ -85,7 +101,7 @@ export class BodyView {
       this.group.add(this.corona)
     } else {
       this.surface = createSurfaceMaterial(look, store.blank, store.flat, store.clear, store.clearStrip)
-      this.mesh = new Mesh(spheres[1], this.surface.material)
+      this.mesh = new Mesh(state.body.lobes ? pairGeometry(state.body.lobes, state.body.radii) : spheres[1], this.surface.material)
     }
     this.group.add(this.mesh)
     if (look.atmosphere) {
@@ -168,7 +184,7 @@ export class BodyView {
     this.mesh.quaternion.copy(q)
     this.mesh.scale.set(a * k, c * k, b * k)
     const level = this.pixels > 420 ? 3 : this.pixels > 90 ? 2 : this.pixels > 14 ? 1 : 0
-    this.mesh.geometry = spheres[Math.min(level, o.sphereDetail)]
+    if (!s.body.lobes) this.mesh.geometry = spheres[Math.min(level, o.sphereDetail)]
     const ground = this.look.surface !== undefined && (o.bare || !o.atmospheres)
     if (ground !== this.ground) { this.ground = ground; this.levels.delete('texture') }
     if (this.pixels > 1.5) this.stream(now)
@@ -240,6 +256,7 @@ export class BodyView {
   }
 
   dispose() {
+    if (this.state.body.lobes) this.mesh.geometry.dispose()
     this.surface?.material.dispose()
     this.sun?.surface.dispose(); this.sun?.corona.dispose()
     this.air?.outside.dispose(); this.air?.inside.dispose()

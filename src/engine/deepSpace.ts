@@ -187,6 +187,8 @@ export class DeepSpace {
     return true
   }
   get flying() { return this.flight !== null }
+  record() { const { yaw, pitch, zoomed } = this.goal; return { target: this.flight?.to ?? this.target, tracked: this.tracked ?? 'sun', yaw, pitch, distance: Math.exp(zoomed) } }
+  restore(r: { target: Vec3; tracked: string; yaw: number; pitch: number; distance: number }) { this.start(r.yaw, r.pitch, r.distance); this.target = r.target; this.tracked = r.tracked }
   get pose() { return { yaw: this.goal.yaw, pitch: this.goal.pitch } }
 
   turn(dx: number, dy: number) { this.goal.yaw -= dx; this.goal.pitch = Math.max(-1.5, Math.min(1.5, this.goal.pitch + dy)) }

@@ -114,7 +114,8 @@ export class Input {
     else if (e.key === 'f' && !e.repeat && s.mode === 'solar') engine.setFlying(!s.flying)
     else if (e.key === 'h' && !e.repeat) useStore.setState({ immersive: !s.immersive })
     else if (e.key === 'Escape') {
-      if (s.immersive) useStore.setState({ immersive: false })
+      if (s.tour) return
+      else if (s.immersive) useStore.setState({ immersive: false })
       else if (s.flying) engine.setFlying(false)
       else engine.select(null)
     } else if (e.key === 'Enter' && !onButton && s.selected) engine.goTo(s.selected)

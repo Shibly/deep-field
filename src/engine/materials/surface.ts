@@ -1,4 +1,4 @@
-import { MeshBasicNodeMaterial, type Texture, Vector2, Vector3, Vector4 } from 'three/webgpu'
+import { Color, MeshBasicNodeMaterial, type Texture, Vector2, Vector3, Vector4 } from 'three/webgpu'
 import type { Look } from '../../data/types.ts'
 import { MAX_OCCLUDERS, type N, chapman, fbm, sunVisibility, t } from '../shading.ts'
 
@@ -34,6 +34,15 @@ export interface SurfaceMaterial {
   material: MeshBasicNodeMaterial
   uniforms: SurfaceUniforms
   maps: Partial<Record<SurfaceMap, { value: Texture }>>
+}
+
+/** Hue of a plain body at one common brightness, so `gain` alone says how reflective it is. */
+function ground(look: Look): [number, number, number] {
+  // Red, green and blue sit near 630, 550 and 460 nm.
+  const s = look.redness, c = new Color(look.tint ?? look.color)
+  const [r, g, b] = s === undefined ? [c.r, c.g, c.b] : [1 + s * 0.8, 1, 1 - s * 0.9]
+  const k = 0.2 / (0.2126 * r + 0.7152 * g + 0.0722 * b)
+  return [r * k, g * k, b * k]
 }
 
 export function createSurfaceMaterial(look: Look, blank: Texture, flatNormal: Texture, clear: Texture, clearStrip: Texture): SurfaceMaterial {
@@ -101,7 +110,7 @@ export function createSurfaceMaterial(look: Look, blank: Texture, flatNormal: Te
       tex.sample(uv.add(t.vec2(wind.mul(b.sub(0.5)), 0))).rgb,
       a.sub(0.5).abs().mul(2),
     )
-  } else albedo = map('texture', blank).sample(uv).rgb
+  } else albedo = look.texture ? map('texture', blank).sample(uv).rgb : t.vec3(...ground(look))
   albedo = albedo.mul(u.gain).toVar()
   if (look.dusty) {
     // Storm fronts spread and churn; only the tallest volcanoes would stay clear of a real one.

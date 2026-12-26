@@ -4,6 +4,8 @@ import { CORE_BODIES } from '../data/bodies.ts'
 import { axialTilt, physical, rotationHours } from '../data/derive.ts'
 import { FACTS } from '../data/facts.ts'
 import type { Body } from '../data/types.ts'
+import { lapDays } from '../data/describe.ts'
+import { averageKm } from '../data/model.ts'
 import { currentOrbit } from '../engine/orbits.ts'
 import { AU, DEG, cross } from '../ephemeris/vec.ts'
 import { usePick } from '../state/store.ts'
@@ -70,7 +72,11 @@ export function CompareDialog() {
   const bodies = useMemo(() => states.map((s) => s.body), [states])
   const tiltOf = (id: string) => { const s = e.world.get(id), o = orbits.get(id); return o ? axialTilt(s.body, s.orientation, cross(o.toPeri, o.ahead)) : null }
   const tilts = useMemo(() => bodies.map((b) => (tiltOf(b.id) ?? 0) * DEG), [bodies, orbits])
-  const sunward = (id: string) => { const s = e.world.get(id); const o = orbits.get(s.parent ? s.parent.body.id : id) ?? (s.parent ? currentOrbit(s.parent, nowMs) : null); return o && o.a > 0 ? o.a / AU : null }
+  const sunward = (id: string) => { const s = e.world.get(id); const o = orbits.get(s.parent ? s.parent.body.id : id) ?? (s.parent ? currentOrbit(s.parent, nowMs) : null); if (!o || !(o.a > 0)) return null
+    // The orbit of this moment wobbles by a fraction of a percent, so planets are averaged over a whole one.
+    const p = s.parent ?? s, planet = CORE_BODIES.some((b) => b.id === p.body.id) ? averageKm(p.body.id, lapDays(p, o, nowMs) / 365.25) * 1000 : o.a
+    return planet / AU
+  }
   const rows: Row[] = [
     { title: 'Diameter', of: (id) => physics.get(id)!.size.value, text: (v) => `${num(v, 5)} km` },
     { title: 'Mass', help: 'Earth is 1', of: (id) => { const m = physics.get(id)!.mass?.value; return m && m / EARTH_KG }, text: (v) => (v < 0.001 ? num(v, 2) : num(v, 4)) },
@@ -81,7 +87,7 @@ export function CompareDialog() {
     { title: 'One rotation', help: 'Against the stars', of: (id) => { const h = rotationHours(e.world.get(id).body, orbits.get(id)?.periodDays)?.value; return h && Math.abs(h) }, text: (v) => duration(v * 3600) },
     { title: 'Axial tilt', of: tiltOf, text: (v) => degrees(v) },
     { title: 'Distance from the Sun', help: 'On average', of: sunward, text: (v) => `${num(v, 4)} au` },
-    { title: 'One orbit', of: (id) => { const p = orbits.get(id)?.periodDays; return p && Number.isFinite(p) ? p : null }, text: (v) => duration(v * 86_400) },
+    { title: 'One orbit', of: (id) => { const o = orbits.get(id), p = o && lapDays(e.world.get(id), o, nowMs); return p && Number.isFinite(p) ? p : null }, text: (v) => duration(v * 86_400) },
     { title: 'Orbit eccentricity', help: '0 is a circle', of: (id) => orbits.get(id)?.e, text: (v) => v.toFixed(3) },
     { title: 'Known moons drawn here', of: (id) => CORE_BODIES.filter((b) => b.parent === id).length + (c?.moons.filter((m) => m.parent === id && !CORE_BODIES.some((b) => b.id === m.id)).length ?? 0), text: (v) => num(v) },
   ]

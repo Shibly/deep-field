@@ -4,7 +4,7 @@
  *
  * Usage: node tools/fetch-smallbodies.ts
  */
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const OUT = fileURLToPath(new URL('./cache/sbdb/', import.meta.url))
@@ -40,11 +40,12 @@ await query('comet', `${COMMON},M1,per`, { 'sb-kind': 'c', 'sb-cdata': and('q|LT
 
 /** Well-known objects that the brightness cuts above would miss. */
 const NAMED = ['101955', '162173', '99942', '25143', '65803', '3200', '4179', '2024 YR4', '90377', '2060', '10199', '486958',
-  '152830', '1I', '2I', '3I', 'C/1995 O1', 'C/1996 B2', 'C/2020 F3', 'C/2023 A3', 'C/2006 P1', 'C/2014 UN271', '67P', '9P', '81P', '103P', '109P', '55P', '46P', '19P', '26P']
+  '152830', '1I', '2I', '3I', 'C/1995 O1', 'C/1996 B2', 'C/2020 F3', 'C/2023 A3', 'C/2006 P1', 'C/2014 UN271', '67P', '9P', '81P', '103P', '109P', '55P', '46P', '19P', '26P', '469219']
 const file = `${OUT}named.json`
-if (!existsSync(file)) {
-  const out = []
+{
+  const out: any[] = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []
   for (const s of NAMED) {
+    if (out.some((o) => o.pdes === s)) continue
     const url = new URL('https://ssd-api.jpl.nasa.gov/sbdb.api')
     for (const [k, v] of Object.entries({ sstr: s, 'full-prec': '1', 'phys-par': '1', discovery: '1' })) url.searchParams.set(k, v)
     try {

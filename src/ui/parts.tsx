@@ -62,11 +62,11 @@ export function Modal({ label, onClose, children, className = '', focus }: { lab
   useEffect(() => {
     const d = ref.current!
     if (!d.open) d.showModal()
-    focus?.current?.focus()
+    ;(focus?.current ?? d).focus()
     return () => d.close()
   }, [focus])
   return (
-    <dialog ref={ref} aria-label={label} className={`modal ${className}`} onCancel={(e) => { e.preventDefault(); onClose() }} onPointerDown={(e) => { if (e.target === ref.current) onClose() }}>
+    <dialog ref={ref} aria-label={label} tabIndex={-1} className={`modal ${className}`} onCancel={(e) => { e.preventDefault(); onClose() }} onPointerDown={(e) => { if (e.target === ref.current) onClose() }}>
       {children}
     </dialog>
   )

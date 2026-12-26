@@ -1,5 +1,5 @@
 import { type Orbit, currentOrbit } from '../engine/orbits.ts'
-import type { BodyState, World } from '../engine/world.ts'
+import { type BodyState, type World, orbitPeriod } from '../engine/world.ts'
 import { heliocentricPosition } from '../ephemeris/system.ts'
 import { MOONS_TESTED, PLANETS_TESTED } from '../ephemeris/time.ts'
 import { AU, type Vec3, cross, len, sub } from '../ephemeris/vec.ts'
@@ -71,16 +71,18 @@ export function physicalLines(s: BodyState, orbit: Orbit | null): Group {
 
 const normalOf = (o: Orbit): Vec3 => cross(o.toPeri, o.ahead)
 
-export function orbitLines(s: BodyState, o: Orbit): Group {
+export function orbitLines(s: BodyState, o: Orbit, ms: number): Group {
   const sun = !s.parent, around = s.parent ? s.parent.body.name : 'the Sun'
   const far = sun ? 'Farthest from the Sun' : `Farthest from ${around}`, near = sun ? 'Closest to the Sun' : `Closest to ${around}`
   const d = (m: number) => (sun ? `${num(m / AU, 5)} au` : km(m))
+  // Timed over real laps where the motion allows, since the momentary ellipse wobbles.
+  const lap = Number.isFinite(o.periodDays) ? (s.body.motion.kind === 'elements' || s.body.motion.kind === 'table' ? o.periodDays : (orbitPeriod(s.body, ms, o.periodDays * 86_400_000) || 0) / 86_400_000 || o.periodDays) : Infinity
   const src = s.body.motion.kind === 'elements' ? 'JPL Small-Body Database elements' : JPL
   const L = (label: string, value: string, help?: string): Line => ({ label, value, source: src, help })
   return {
     id: 'orbit', title: `Orbit around ${around}`, note: 'The ellipse that fits its motion at this moment, measured from Earth’s orbital plane of the year 2000. It shifts slightly as other bodies pull.',
     lines: [
-      L('One orbit', Number.isFinite(o.periodDays) ? duration(o.periodDays * 86_400, 4) : 'Never returns'), L('Average distance', o.a > 0 ? d(o.a) : '—', 'Semi-major axis'), L(near, d(o.q)), ...(Number.isFinite(o.Q) ? [L(far, d(o.Q))] : []),
+      L('One orbit', Number.isFinite(lap) ? duration(lap * 86_400, 5) : 'Never returns'), L('Average distance', o.a > 0 ? d(o.a) : '—', 'Semi-major axis'), L(near, d(o.q)), ...(Number.isFinite(o.Q) ? [L(far, d(o.Q))] : []),
       L('Eccentricity', o.e.toFixed(4), '0 is a circle; 1 is no longer closed'), L('Inclination', degrees(o.incDeg, 2)), L('Ascending node', degrees(o.nodeDeg, 2)), L('Argument of periapsis', degrees(o.periDeg, 2)), L('True anomaly', degrees(o.trueAnomalyDeg, 1), 'Angle travelled since the closest point'),
       L(sun ? 'Orbital speed' : `Speed around ${around}`, `${num(o.speed / 1000, 4)} km/s`),
     ],
@@ -90,5 +92,5 @@ export function orbitLines(s: BodyState, o: Orbit): Group {
 /** All figures for a body, for the panel and for its filter. */
 export function describe(world: World, s: BodyState, ms: number): { live: Group; physical: Group; orbit: Group | null; osculating: Orbit | null } {
   const o = s.body.kind === 'star' || s.body.kind === 'probe' ? null : currentOrbit(s, ms)
-  return { live: liveLines(world, s, ms), physical: physicalLines(s, o), orbit: o && orbitLines(s, o), osculating: o }
+  return { live: liveLines(world, s, ms), physical: physicalLines(s, o), orbit: o && orbitLines(s, o, ms), osculating: o }
 }

@@ -43,6 +43,8 @@ export function App() {
   const right = rightOpen && selected !== null && !immersive
   // On small screens only one panel fits beside the scene.
   const left = leftOpen && !immersive && !(narrow && right)
+  // A phone opens on the scene, not on a list.
+  useEffect(() => { if (matchMedia(PHONE).matches) useStore.setState({ leftOpen: false }) }, [])
   useInset(!phone && left ? leftWidth : 0, !phone && right ? rightWidth : 0, immersive ? 0 : 52, immersive ? 0 : phone && (left || right) ? innerHeight * 0.52 : 90)
 
   if (failure) return (

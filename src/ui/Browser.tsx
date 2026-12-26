@@ -7,11 +7,12 @@ import { plain } from '../data/search.ts'
 import { useStore } from '../state/store.ts'
 import { engine } from './engineRef.ts'
 import { num } from './format.ts'
+import { PHONE } from './parts.tsx'
 import { useCatalogue } from './useCatalogue.ts'
 
 interface Item { id: string; name: string; color?: string; size?: string; children?: Item[] }
 
-const go = (id: string) => engine()?.goTo(id)
+const go = (id: string) => { engine()?.goTo(id); useStore.setState({ rightOpen: true, ...(matchMedia(PHONE).matches && { leftOpen: false }) }) }
 const pick = (kind: string) => CORE_BODIES.filter((b) => b.kind === kind)
 
 function Row({ item, depth = 0 }: { item: Item; depth?: number }) {

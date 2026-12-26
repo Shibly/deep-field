@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { search } from '../data/search.ts'
 import { useStore } from '../state/store.ts'
 import { engine } from './engineRef.ts'
-import { Modal } from './parts.tsx'
+import { Modal, PHONE } from './parts.tsx'
 import { useIndex } from './useCatalogue.ts'
 
 const IDEAS = ['earth', 'saturn-rings', 'europa', 'mars/olympus-mons', 'halley', 'voyager-1', 'apophis', 'pluto']
@@ -15,7 +15,7 @@ export function SearchDialog() {
   const input = useRef<HTMLInputElement>(null), list = useRef<HTMLUListElement>(null)
   const results = useMemo(() => (q.trim() ? search(index, q) : IDEAS.flatMap((id) => index.find((e) => e.id === id) ?? [])), [index, q])
   const close = () => useStore.setState({ dialog: null })
-  const choose = (id: string) => { close(); engine()?.goTo(id); useStore.setState({ rightOpen: true }) }
+  const choose = (id: string) => { close(); engine()?.goTo(id); useStore.setState({ rightOpen: true, ...(matchMedia(PHONE).matches && { leftOpen: false }) }) }
   const move = (i: number) => { const n = Math.max(0, Math.min(results.length - 1, i)); setAt(n); list.current?.children[n]?.scrollIntoView({ block: 'nearest' }) }
   return (
     <Modal label="Search" onClose={close} className="search" focus={input}>
@@ -23,7 +23,8 @@ export function SearchDialog() {
         ref={input} type="search" value={q} placeholder="Planets, moons, comets, missions, craters" aria-label="Search everything" role="combobox" aria-expanded aria-controls="found" aria-activedescendant={results[at] ? `found-${at}` : undefined} autoComplete="off" spellCheck={false}
         onChange={(e) => { setQ(e.target.value); setAt(0) }}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown') { e.preventDefault(); move(at + 1) } else if (e.key === 'ArrowUp') { e.preventDefault(); move(at - 1) } else if (e.key === 'Enter' && results[at]) { e.preventDefault(); choose(results[at].id) }
+          // Browsers use Escape to empty a search field first, which here would take two presses to leave.
+          if (e.key === 'Escape') { e.preventDefault(); close() } else if (e.key === 'ArrowDown') { e.preventDefault(); move(at + 1) } else if (e.key === 'ArrowUp') { e.preventDefault(); move(at - 1) } else if (e.key === 'Enter' && results[at]) { e.preventDefault(); choose(results[at].id) }
         }}
       />
       <ul id="found" ref={list} role="listbox" aria-label="Results">

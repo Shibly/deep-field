@@ -64,9 +64,10 @@ function DateForm({ close }: { close: () => void }) {
   const [time, setTime] = useState(timeText(useStore.getState().nowMs))
   const y = bc ? 1 - Number(year) : Number(year)
   const [h, m] = time.split(':').map(Number)
+  const clock = /^([01]?\d|2[0-3]):[0-5]\d$/.test(time.trim())
   const ms = msFromCalendar(y, month + 1, Number(day), h || 0, m || 0)
   const real = Number.isInteger(Number(day)) && Number.isInteger(Number(year)) && Number(year) > 0 && new Date(ms).getUTCMonth() === month && Number(day) > 0
-  const problem = !real ? 'That day does not exist. Check the day and month.' : ms < CLOCK_MIN || ms > CLOCK_MAX ? 'Choose a year from 3000 BC to AD 4999.' : null
+  const problem = !clock ? 'Write the time as hours and minutes, such as 18:30.' : !real ? 'That day does not exist. Check the day and month.' : ms < CLOCK_MIN || ms > CLOCK_MAX ? 'Choose a year from 3000 BC to AD 4999.' : null
   const go = (t: number) => { engine()?.clock.glide(t); close() }
   return (
     <div className="grid gap-4">
@@ -78,7 +79,7 @@ function DateForm({ close }: { close: () => void }) {
           <label className="field w-16">Era<select value={bc ? 'bc' : 'ad'} onChange={(e) => setBc(e.target.value === 'bc')}><option value="ad">AD</option><option value="bc">BC</option></select></label>
         </div>
         <div className="flex items-end gap-2">
-          <label className="field w-28">Time (UTC)<input type="time" value={time} onChange={(e) => setTime(e.target.value)} /></label>
+          <label className="field w-28">Time (UTC)<input inputMode="numeric" value={time} onChange={(e) => setTime(e.target.value)} /></label>
           <button type="submit" className="button flex-1" disabled={!!problem}>Go to date</button>
           <button type="button" className="button" onClick={() => { useStore.setState({ rate: 1, playing: true }); go(Date.now()) }}>Now</button>
         </div>

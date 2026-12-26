@@ -66,11 +66,12 @@ export class OrbitPath {
     if (!o) return
     const { toPeri: P, ahead: Q } = o
     const s = this.state
-    const parentKm = s.parent?.body.radii[0]
+    const parentKm = s.parent?.body.radii[0], k = s.parent?.emphasis ?? 1
     const [ox, oy, oz] = s.parent ? sub(s.parent.drawn, camera) : scale(camera, -1)
     let px = 0, py = 0, pz = 0, pa = 0, have = false
     const put = (r: Vec3, fade: number) => {
       const d = drawnOffset(scaleParams, r, parentKm)
+      d[0] *= k; d[1] *= k; d[2] *= k
       // Ecliptic to three.js axes.
       const x = ox + d[0], y = oz + d[2], z = -(oy + d[1])
       const a = alpha * fade

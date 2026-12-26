@@ -42,7 +42,7 @@ const slug = (s: string) => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+
 
 /** "1P/Halley" becomes Halley, "(2004 MN4)" is dropped, unnamed objects keep their designation. */
 function plainName(full: string, des: string, comet: boolean) {
-  const s = full.trim()
+  const s = full.trim().replace(/`/g, 'ʻ')
   if (comet) { const p = s.match(/^\d+[PDI]\/(.+)$/); return (p?.[1] ?? s).trim() }
   const named = s.match(/^\d+ ([^(]+?)(?: \(.*\))?$/)
   if (named) return named[1].trim()
@@ -66,7 +66,7 @@ export function parseSmallBodies(json: { rows: (string | number | null)[][] }, t
     const flags = (r[16] as number) ?? 0
     const v = <T>(x: string | number | null) => (x ?? undefined) as T | undefined
     out.push({
-      id, name, designation: (r[0] as string).trim(), kind: DWARFS.has(id) ? 'dwarf' : comet ? 'comet' : 'asteroid', class: r[3] as string, elements, epoch: r[10] as number, H: v(r[11]), diameterKm: v(r[12]), albedo: v(r[13]), rotHours: v(r[14]),
+      id, name, designation: (r[0] as string).trim().replace(/`/g, 'ʻ'), kind: DWARFS.has(id) ? 'dwarf' : comet ? 'comet' : 'asteroid', class: r[3] as string, elements, epoch: r[10] as number, H: v(r[11]), diameterKm: v(r[12]), albedo: v(r[13]), rotHours: v(r[14]),
       firstObs: v(r[15]), neo: (flags & 1) > 0, pha: (flags & 2) > 0, gm: v(r[18]), density: v(r[19]), spec: v(r[20]),
     })
   }

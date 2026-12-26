@@ -4,8 +4,8 @@ import { relativePosition } from '../ephemeris/system.ts'
 import { type SimMs, astroTime, jdTt } from '../ephemeris/time.ts'
 import { trackStarted } from '../ephemeris/track.ts'
 import { currentOrbit } from './orbits.ts'
-import { DEG, TAU, type Vec3, add, cross, dot, eqToEcl, fromRaDec, len } from '../ephemeris/vec.ts'
-import { type ScaleParams, drawnPosition, drawnRadius } from './scale.ts'
+import { DEG, TAU, type Vec3, add, cross, dot, eqToEcl, fromRaDec, len, scale as vscale } from '../ephemeris/vec.ts'
+import { type ScaleParams, drawnOffset, drawnPosition, drawnRadius } from './scale.ts'
 
 export interface BodyState {
   body: Body
@@ -17,6 +17,8 @@ export interface BodyState {
   drawn: Vec3
   radius: number
   orientation: Orientation
+  /** Extra factor on the drawn size of a whole system, 1 when it is the subject. */
+  emphasis: number
   /** Not there yet: a spacecraft before launch. */
   hidden: boolean
   /** Set while time runs too fast to show this motion; see `strobe`. */
@@ -49,6 +51,7 @@ export function orbitPeriod(b: Body, ms: SimMs, guessMs: number): number {
   let P = guessMs
   if (!Number.isFinite(P) || P <= 0) return 0
   for (const k of [1, 8, 64]) {
+    if (k > 1 && k * P > 500 * 365.25 * 86_400_000) break
     const a = relativePosition(b, ms), c = relativePosition(b, ms + k * P)
     const n = cross(a, relativePosition(b, ms + P / 50))
     const turn = Math.atan2(dot(cross(a, c), n) / len(n), dot(a, c))
@@ -81,7 +84,7 @@ export class World {
     if (known) return known
     const parent = body.parent ? this.states.get(body.parent) : undefined
     if (body.parent && !parent) throw new Error(`${body.id} needs ${body.parent} first`)
-    const s: BodyState = { body, parent, rel: [0, 0, 0], pos: [0, 0, 0], drawn: [0, 0, 0], radius: 1, orientation: IDENTITY, hidden: false, held: false }
+    const s: BodyState = { body, parent, rel: [0, 0, 0], pos: [0, 0, 0], drawn: [0, 0, 0], radius: 1, orientation: IDENTITY, hidden: false, held: false, emphasis: 1 }
     this.states.set(body.id, s)
     this.list.push(s)
     return s
@@ -129,8 +132,9 @@ export class World {
     if (s.body.motion.kind === 'track') s.hidden = !trackStarted(s.body.motion.rows, jdTt(ms))
     s.rel = relativePosition(s.body, at)
     s.pos = s.parent ? add(s.parent.pos, s.rel) : s.rel
-    s.radius = drawnRadius(scale, s.body.radii[0])
-    s.drawn = drawnPosition(scale, s.rel, s.parent && { position: s.parent.drawn, km: s.parent.body.radii[0] })
+    const k = (s.parent ?? s).emphasis
+    s.radius = drawnRadius(scale, s.body.radii[0]) * k
+    s.drawn = s.parent ? add(s.parent.drawn, vscale(drawnOffset(scale, s.rel, s.parent.body.radii[0]), k)) : drawnPosition(scale, s.rel)
     s.orientation = bodyOrientation(s.body, s.rel, turn)
   }
 }

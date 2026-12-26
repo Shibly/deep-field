@@ -16,6 +16,8 @@ const PICKS: Record<string, string[]> = {
   eros: ['PIA02467'], ida: ['PIA00069'], 'tempel-1': ['PIA02142'], pan: ['PIA21436'], prometheus: ['PIA12593'], bennu: ['PIA23555'],
 }
 /** The archive lists this one without a title. */
+/** Pictures published with a wide blank border. */
+const CROP: Record<string, string> = { PIA07232: 'crop=312:624:117:34' }
 const TITLES: Record<string, string> = { PIA01492: 'Neptune full disk view', PIA15162: 'Mercury globe from MESSENGER' }
 const OUT = fileURLToPath(new URL('../public/images/', import.meta.url)), CACHE = fileURLToPath(new URL('./cache/images/', import.meta.url))
 mkdirSync(OUT, { recursive: true }); mkdirSync(CACHE, { recursive: true })
@@ -37,7 +39,7 @@ for (const [body, ids] of Object.entries(PICKS)) {
         writeFileSync(meta, JSON.stringify({ title: d.title, credit: d.secondary_creator ?? d.photographer ?? `NASA/${d.center}` }))
       }
       const m = JSON.parse(readFileSync(meta, 'utf8'))
-      execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', `${CACHE}${id}.jpg`, '-vf', "scale='min(860,iw)':-2", `${CACHE}${id}.png`])
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', `${CACHE}${id}.jpg`, '-vf', `${CROP[id] ? `${CROP[id]},` : ''}scale='min(860,iw)':-2`, `${CACHE}${id}.png`])
       execFileSync('cwebp', ['-quiet', '-q', '80', `${CACHE}${id}.png`, '-o', `${OUT}${id}.webp`])
       const [w, h] = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', `${CACHE}${id}.png`]).toString().trim().split(',').map(Number)
       console.log(body, id, '|', m.title, '|', m.credit, w, h)

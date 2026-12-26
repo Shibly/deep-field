@@ -63,7 +63,7 @@ function Air({ a }: { a: NonNullable<Facts['atmosphere']> }) {
     <div className="air">
       <div className="air-bar" aria-hidden>{a.gases.map(([g, p], i) => <i key={g} style={{ flexGrow: Math.max(p, 0.6), background: shades[i % 5] }} />)}</div>
       <ul>{a.gases.map(([g, p], i) => <li key={g}><i style={{ background: shades[i % 5] }} aria-hidden />{g}<b>{num(p, 4)}%</b></li>)}</ul>
-      {a.pressurePa !== undefined && <p className="note">Surface pressure {a.pressurePa >= 1000 ? `${num(a.pressurePa / 101_325, 3)} times Earth’s at sea level` : a.pressurePa >= 0.1 ? `${num(a.pressurePa, 3)} pascals, Earth’s is 101,325` : 'too low to notice'}.</p>}
+      {a.pressurePa !== undefined && <p className="note">Surface pressure {a.pressurePa >= 1000 ? a.pressurePa === 101_325 ? '101,325 pascals at sea level' : `${num(a.pressurePa / 101_325, 3)} times Earth’s at sea level` : a.pressurePa >= 0.1 ? `${num(a.pressurePa, 3)} pascals, Earth’s is 101,325` : 'too low to notice'}.</p>}
       {(a.note || a.basis) && <p className="note">{[a.note && a.note[0].toUpperCase() + a.note.slice(1), a.basis && 'Shares are estimates'].filter(Boolean).join('. ')}.</p>}
     </div>
   )
@@ -139,7 +139,7 @@ function BodyPanel({ id, place }: { id: string; place?: string }) {
   const hidden = s.hidden
   return (
     <>
-      <PanelHead title={feature?.name ?? b.name} type={feature ? <>{feature.kind} on <button type="button" onClick={() => go(id)}>{id === 'moon' ? 'the Moon' : b.name}</button></> : <>{typeOf(b)}{s.parent && id !== 'saturn-rings' && <> of <button type="button" onClick={() => go(s.parent!.body.id)}>{s.parent.body.name}</button></>}</>} />
+      <PanelHead title={feature?.name ?? b.name} type={feature ? <>{feature.kind} on <button type="button" onClick={() => go(id)}>{id === 'moon' ? 'the Moon' : b.name}</button></> : <>{typeOf(b)}{s.parent && id !== 'saturn-rings' && <> orbiting <button type="button" onClick={() => go(s.parent!.body.id)}>{s.parent.body.name}</button></>}</>} />
       <div className="scroll" key={id}>
         <div className="intro">
           {feature ? <p className="lead">{feature.note}</p> : f ? <p className="lead">{f.intro}</p> : probe ? <p className="lead">{probe.note}</p> : <p className="lead">{plainIntro(b)}</p>}
@@ -193,7 +193,7 @@ function MissionBody({ m }: { m: Mission }) {
   const name = (id: string) => CORE_BODIES.find((b) => b.id === id)?.name ?? engine()?.catalogue?.smallById.get(id)?.name ?? id
   return (
     <>
-      <Lines lines={[{ label: 'Flown by', value: m.agency }, { label: 'Launched', value: isoText(m.launched) }, { label: m.ended ? 'Ended' : 'Status', value: m.ended ? isoText(m.ended) : 'Still under way at last update' }]} />
+      <Lines lines={[{ label: 'Flown by', value: m.agency }, { label: 'Launched', value: isoText(m.launched) }, { label: m.ended ? 'Ended' : 'Status', value: m.ended ? isoText(m.ended) : 'Not ended, as of December 2026' }]} />
       <ul className="stops">
         {m.targets.map((t) => (
           <li key={t.body + t.when}><button type="button" title="See the sky on that day" onClick={() => { const e = engine(); if (!e) return; useStore.setState({ playing: false }); e.clock.glide(isoMs(t.when)); e.goTo(t.body) }}><span>{name(t.body)}</span><small>{isoText(t.when)}</small><em>{t.what}</em></button></li>

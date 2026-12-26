@@ -183,6 +183,24 @@ export class Engine {
     return true
   }
 
+  /**
+   * Enlarged planets crowd each other once the camera is beside one of them, so the other systems
+   * step back in size. Their directions never change, and true scale needs none of this.
+   */
+  private emphasise(dt: number) {
+    const target = this.world.get(this.rig.target), root = (target.parent ?? target).body.id
+    const r = this.screen.get(root)?.r ?? 0
+    const p = this.scaleParams
+    const enlarged = Math.min(1, Math.max(0, (1 - p.distancePower) / 0.4))
+    const near = root === 'sun' ? 0 : Math.min(1, r / (this.height * 0.1)) * enlarged
+    const k = 1 - Math.exp(-2.4 * dt)
+    for (const s of this.world.list) {
+      if (s.parent) continue
+      const goal = s.body.id === root ? 1 : 1 - (s.body.kind === 'star' ? 0.55 : 0.8) * near
+      s.emphasis += (goal - s.emphasis) * k
+    }
+  }
+
   private place(id: string) { this.world.place(this.world.get(id), this.clock.ms, this.scaleParams); this.project() }
 
   private retire(id: string) {
@@ -334,6 +352,7 @@ export class Engine {
     this.clock.tick(dt)
     this.stepScale(dt)
     this.updateMinors(state)
+    this.emphasise(dt)
     this.world.update(this.clock.ms, this.scaleParams, this.clock.ms - this.lastMs)
     this.lastMs = this.clock.ms
     this.input.update(dt)
@@ -447,7 +466,7 @@ export class Engine {
       const p = this.screen.get(s.body.id)!
       let view = this.views.get(s.body.id)
       if (s.hidden || s.body.kind === 'probe') continue
-      const big = p.r > 0.35 || (s.body.look.ring && p.r > 0.1)
+      const big = p.r > (s.body.minor ? 2.2 : 0.35) || (s.body.look.ring && p.r > 0.1)
       if (!view) {
         if (!p.visible || !big) continue
         view = new BodyView(s, this.textures, this.tier.airSteps)

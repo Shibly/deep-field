@@ -1,28 +1,34 @@
 import { useEffect, useState } from 'react'
 import type { SkyEvent } from '../ephemeris/events.ts'
+import { keepEvents, keptEvents } from '../data/vault.ts'
 import { Ruler } from './ruler.ts'
 
 const years = new Map<number, SkyEvent[]>()
 const waiting = new Map<number, ((e: SkyEvent[]) => void)[]>()
 let worker: Worker | null = null
 
-/** Events of one year, worked out off the main thread and kept. */
+/** Events of one year, worked out off the main thread and kept between visits. */
 export function loadEvents(year: number): Promise<SkyEvent[]> {
   const have = years.get(year)
   if (have) return Promise.resolve(have)
+  const queue = waiting.get(year)
+  if (queue) return new Promise((done) => queue.push(done))
+  waiting.set(year, [])
+  const settle = (y: number, events: SkyEvent[]) => {
+    years.set(y, events)
+    Ruler.events = [...years.values()].flat()
+    for (const f of waiting.get(y) ?? []) f(events)
+    waiting.delete(y)
+  }
   if (!worker) {
     worker = new Worker(new URL('../workers/events.worker.ts', import.meta.url), { type: 'module' })
     worker.onmessage = (m: MessageEvent<{ year: number; events: SkyEvent[] }>) => {
-      years.set(m.data.year, m.data.events)
-      Ruler.events = [...years.values()].flat()
-      for (const f of waiting.get(m.data.year) ?? []) f(m.data.events)
-      waiting.delete(m.data.year)
+      if (m.data.events.length > 0) void keepEvents(m.data.year, m.data.events)
+      settle(m.data.year, m.data.events)
     }
   }
-  return new Promise((done) => {
-    const queue = waiting.get(year)
-    if (queue) queue.push(done); else { waiting.set(year, [done]); worker!.postMessage(year) }
-  })
+  void keptEvents<SkyEvent[]>(year).then((kept) => { if (kept) settle(year, kept); else worker!.postMessage(year) })
+  return new Promise((done) => waiting.get(year)!.push(done))
 }
 
 export function useEvents(year: number): SkyEvent[] | null {

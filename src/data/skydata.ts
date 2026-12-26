@@ -1,5 +1,6 @@
 import type { Vec3 } from '../ephemeris/vec.ts'
 import { DEG, eqToEcl, fromRaDec } from '../ephemeris/vec.ts'
+import { dataFile } from './vault.ts'
 
 /** Stars, deep-sky objects and constellations. Positions are J2000 right ascension and declination in degrees. */
 export interface Star {
@@ -45,8 +46,7 @@ export const skyData = () => data
 
 export function loadSkyData(): Promise<SkyData> {
   return (loading ??= (async () => {
-    const get = async (f: string) => { const r = await fetch(`${import.meta.env.BASE_URL}data/${f}.json`); if (!r.ok) throw new Error(`${f} ${r.status}`); return r.json() }
-    const [s, d, c] = await Promise.all([get('stars'), get('dso'), get('constellations')])
+    const [s, d, c] = await Promise.all([dataFile<{ rows: Row[] }>('stars.json'), dataFile<{ rows: Row[] }>('dso.json'), dataFile<{ items: Constellation[] }>('constellations.json')])
     return (data = parseSky(s.rows, d.rows, c.items))
   })().catch((e: unknown) => { loading = null; throw e }))
 }

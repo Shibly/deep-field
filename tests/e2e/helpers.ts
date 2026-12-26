@@ -23,6 +23,17 @@ export async function open(page: Page, info: TestInfo, extra = '') {
   await expect(page.locator('.loading')).toHaveCSS('opacity', '0', { timeout: 20_000 })
 }
 
+/** Everything the page has saved for the next visit. */
+export const stored = (page: Page) => page.evaluate(() => new Promise<unknown>((done, fail) => {
+  const open = indexedDB.open('meridian')
+  open.onerror = () => fail(open.error)
+  open.onsuccess = () => {
+    const get = open.result.transaction('preferences').objectStore('preferences').get('meridian')
+    get.onsuccess = () => { open.result.close(); done(get.result?.state) }
+    get.onerror = () => fail(get.error)
+  }
+}))
+
 /** Where a body is drawn on the page. */
 export async function spot(page: Page, id: string): Promise<{ x: number; y: number }> {
   const at = () => page.evaluate((i) => { const p = (window.meridian as any).screen.get(i); return p && { x: p.x as number, y: p.y as number } }, id)

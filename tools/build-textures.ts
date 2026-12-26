@@ -149,7 +149,7 @@ function buildColor(name: string, job: Job) {
   }
   if (job.tint) for (let i = 0; i < px.length; i += 3) for (let c = 0; c < 3; c++) px[i + c] = Math.min(255, px[i + c] * job.tint[c])
 
-  const sizes = [2048, 4096].filter((s) => s <= w)
+  const sizes = [512, 2048, 4096].filter((s) => s <= w)
   const png = encode(px, w, h, name, sizes, job.kind === 'mask' ? 78 : name === 'earth' ? 86 : 82)
   if (job.big) {
     mkdirSync(`${OUT}/8k`, { recursive: true })
@@ -202,8 +202,8 @@ function buildNormal(name: string, job: Job) {
       for (let c = 0; c < 3; c++) out[(y * w + x) * 3 + c] = Math.round((n[c] / l * 0.5 + 0.5) * 255)
     }
   }
-  rmSync(encode(out, w, h, name, [2048, 4096], 88))
-  return { sizes: [2048, 4096] }
+  rmSync(encode(out, w, h, name, [512, 2048, 4096], 88))
+  return { sizes: [512, 2048, 4096] }
 }
 
 /**
@@ -257,8 +257,8 @@ for (const name of only.length ? only : Object.keys(JOBS)) {
   if (job.kind === 'dem') info = buildNormal(name, job)
   else if (job.kind === 'normal') {
     const px = decode(job, 4096, 2048, 'rgb24')
-    rmSync(encode(px, 4096, 2048, name, [2048, 4096], 88))
-    info = { sizes: [2048, 4096] }
+    rmSync(encode(px, 4096, 2048, name, [512, 2048, 4096], 88))
+    info = { sizes: [512, 2048, 4096] }
   } else info = buildColor(name, job)
   writeFileSync(root(`tools/cache/textures/${name}.json`), JSON.stringify(info))
   console.log(name, JSON.stringify(info), `${((Date.now() - t) / 1000).toFixed(1)} s`)

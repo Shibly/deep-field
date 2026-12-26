@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { brightness, expect, open, spot, test } from './helpers.ts'
+import { brightness, expect, open, spot, stored, test } from './helpers.ts'
 
 const state = (page: Page) => page.evaluate(() => { const s = (window as any).meridianStore.getState(); return { tour: s.tour, before: s.before, scale: s.scale, mode: s.mode, settings: s.settings, leftOpen: s.leftOpen, rightOpen: s.rightOpen, selected: s.selected, focus: s.focus, views: s.views, place: s.place, veil: s.veil, ms: window.meridian.clock.ms } })
 const start = async (page: Page, name: string) => {
@@ -23,7 +23,7 @@ test('a tour travels, explains, can be steered, and gives everything back', asyn
   await card.getByRole('button', { name: '4. Earth' }).click()
   await expect.poll(async () => (await state(page)).focus, { timeout: 10_000 }).toBe('earth')
   // A saved setting is the user's own, even if the page closes halfway through a tour.
-  const kept = await page.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.includes('meridian'))!)!).state)
+  const kept = (await stored(page)) as any
   expect([kept.settings.smallBodies, kept.scale, kept.leftOpen]).toEqual([true, before.scale, before.leftOpen])
   await page.keyboard.press('Escape')
   await expect(card).toHaveCount(0)

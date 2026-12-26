@@ -9,7 +9,11 @@
     <title>Meridian</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Shown until the app takes over, and the same as its own loading screen. -->
+      <div class="loading"><svg viewBox="0 0 28 28" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="14" cy="14" r="10.5" /><path d="M14 1.5v25" stroke="#f0b35b" /><path d="M3.8 11.2c6 2.6 14.4 2.6 20.4 0" opacity=".7" /><circle cx="14" cy="13.1" r="2.1" fill="#f0b35b" stroke="none" /></svg><span>Working out where everything is</span></div>
+    </div>
+    <noscript>Meridian draws the Solar System with JavaScript. Turn it on and reload the page.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

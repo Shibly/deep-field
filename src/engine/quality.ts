@@ -1,12 +1,12 @@
 import type { Quality } from '../state/store.ts'
 
-export interface Tier { pixelRatio: number; airSteps: number; sphereDetail: number; maxTexture: number; bloom: boolean; bloomScale: number; faintStars: boolean; samples: number; orbitStride: number }
+export interface Tier { pixelRatio: number; airSteps: number; sphereDetail: number; maxTexture: number; bloom: boolean; bloomScale: number; faintStars: boolean; samples: number; orbitStride: number; textureMemory: number }
 
 export const TIERS: Record<Quality, Tier> = {
-  low: { pixelRatio: 1, airSteps: 6, sphereDetail: 1, maxTexture: 2048, bloom: false, bloomScale: 0.35, faintStars: false, samples: 0, orbitStride: 3 },
-  medium: { pixelRatio: 1.25, airSteps: 8, sphereDetail: 2, maxTexture: 4096, bloom: true, bloomScale: 0.35, faintStars: false, samples: 4, orbitStride: 2 },
-  high: { pixelRatio: 1.75, airSteps: 12, sphereDetail: 3, maxTexture: 8192, bloom: true, bloomScale: 0.5, faintStars: true, samples: 4, orbitStride: 1 },
-  ultra: { pixelRatio: 2.5, airSteps: 20, sphereDetail: 3, maxTexture: 8192, bloom: true, bloomScale: 0.5, faintStars: true, samples: 4, orbitStride: 1 },
+  low: { pixelRatio: 1, airSteps: 6, sphereDetail: 1, maxTexture: 2048, bloom: false, bloomScale: 0.35, faintStars: false, samples: 0, orbitStride: 3, textureMemory: 256e6 },
+  medium: { pixelRatio: 1.25, airSteps: 8, sphereDetail: 2, maxTexture: 4096, bloom: true, bloomScale: 0.35, faintStars: false, samples: 4, orbitStride: 2, textureMemory: 384e6 },
+  high: { pixelRatio: 1.75, airSteps: 12, sphereDetail: 3, maxTexture: 8192, bloom: true, bloomScale: 0.5, faintStars: true, samples: 4, orbitStride: 1, textureMemory: 640e6 },
+  ultra: { pixelRatio: 2.5, airSteps: 20, sphereDetail: 3, maxTexture: 8192, bloom: true, bloomScale: 0.5, faintStars: true, samples: 4, orbitStride: 1, textureMemory: 1000e6 },
 }
 
 /** A first guess from what the browser reveals. The frame timer corrects it within seconds. */

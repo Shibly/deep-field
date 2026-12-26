@@ -4,6 +4,7 @@ import { ROTATION } from '../ephemeris/rotation.ts'
 import type { Body, BodyKind, Look } from './types.ts'
 import type { YearlyRows } from '../ephemeris/yearly.ts'
 import { validateElements } from './validate.ts'
+import { dataFile } from './vault.ts'
 
 export const CLASS_NAMES: Record<string, string> = {
   APO: 'Apollo near-Earth asteroid', ATE: 'Aten near-Earth asteroid', AMO: 'Amor near-Earth asteroid', IEO: 'Near-Earth asteroid inside Earth’s orbit', IMB: 'Inner main-belt asteroid', MBA: 'Main-belt asteroid', OMB: 'Outer main-belt asteroid',
@@ -143,7 +144,7 @@ export function addTabled(rows: SmallRow[], tables: Catalogue['tables']): SmallR
 }
 
 const get = async <T,>(name: string): Promise<T | null> => {
-  try { const r = await fetch(`${import.meta.env.BASE_URL}data/${name}.json`); return r.ok ? ((await r.json()) as T) : null } catch { return null }
+  try { return await dataFile<T>(`${name}.json`) } catch { return null }
 }
 
 let pending: Promise<Catalogue> | null = null

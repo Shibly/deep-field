@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { preferences } from '../data/vault.ts'
 import { useShallow } from 'zustand/react/shallow'
 import type { ScaleMode } from '../engine/scale.ts'
 import type { ViewPose } from '../engine/camera.ts'
@@ -154,6 +155,9 @@ export const useStore = create<AppState>()(
     {
       name: 'meridian',
       version: 1,
+      storage: preferences(),
+      // The page waits for the saved values, so nothing starts in the wrong state. See main.tsx.
+      skipHydration: true,
       partialize: (s) => ({ settings: { ...s.settings, ...s.before?.layers }, scale: s.before?.scale ?? s.scale, quality: s.quality, leftOpen: s.before?.leftOpen ?? s.leftOpen, rightOpen: s.before?.rightOpen ?? s.rightOpen, views: s.views, leftWidth: s.leftWidth, rightWidth: s.rightWidth, compare: s.compare, homePlace: s.homePlace }),
       merge: (saved, now) => {
         const p = (saved ?? {}) as Partial<AppState>

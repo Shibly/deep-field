@@ -167,7 +167,7 @@ export class Engine {
     const small = await this.textures.request('milky-way', 2048, true)
     if (small) { sky.setMap(small); this.scene.add(sky.milkyWay) }
     if (this.tier.faintStars) { const f = await sky.loadFaint().catch(() => null); if (f) this.scene.add(f.mesh) }
-    if (this.tier.maxTexture >= 4096) { const big = await this.textures.request('milky-way', 4096, true); if (big) sky.setMap(big) }
+    if (this.tier.maxTexture >= 4096) { const big = await this.textures.request('milky-way', 4096, true); if (big) { sky.setMap(big); this.textures.release('milky-way', 2048) } }
   }
 
   /** Builds the planetarium the first time someone looks up. */
@@ -278,6 +278,7 @@ export class Engine {
     this.tier = TIERS[q]
     this.governor.scale = 1
     this.textures.maxSize = this.tier.maxTexture
+    this.textures.budget = this.tier.textureMemory
     for (const view of this.views.values()) view.dispose()
     this.views.clear()
     if (this.tier.faintStars && this.sky && !this.sky.faint) void this.sky.loadFaint().then((f) => { if (f) this.scene.add(f.mesh) }, () => undefined)

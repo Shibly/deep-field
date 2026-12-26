@@ -1,11 +1,11 @@
-import { BackSide, FileLoader, Mesh, MeshBasicNodeMaterial, SphereGeometry, type Texture, Vector3 } from 'three/webgpu'
+import { BackSide, Mesh, MeshBasicNodeMaterial, SphereGeometry, type Texture, Vector3 } from 'three/webgpu'
 import { type Star, loadSkyData } from '../data/skydata.ts'
+import { dataFile } from '../data/vault.ts'
 import { DEG, type Vec3, eqToEcl, fromRaDec, norm } from '../ephemeris/vec.ts'
 import { orientationQuaternion, toThree } from './frame.ts'
 import { PointBatch } from './lines.ts'
 import { type N, t } from './shading.ts'
 
-const BASE = import.meta.env.BASE_URL
 /** Drawn first with no depth, so any radius inside the far plane works. */
 export const SKY_RADIUS = 300_000
 
@@ -108,7 +108,7 @@ export class Sky {
 
   async loadFaint(): Promise<PointBatch | null> {
     if (this.faint) return this.faint
-    const buf = this.faintData = (await new FileLoader().setResponseType('arraybuffer').loadAsync(`${BASE}data/stars-faint.bin`)) as ArrayBuffer
+    const buf = this.faintData = await dataFile<ArrayBuffer>('stars-faint.bin', 'arrayBuffer')
     const view = new DataView(buf)
     const n = Math.floor(buf.byteLength / 12)
     const b = this.batch(n)

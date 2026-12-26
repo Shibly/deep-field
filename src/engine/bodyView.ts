@@ -138,6 +138,9 @@ export class BodyView {
     else apply(bandTexture(ring))
   }
 
+  /** What each slot showed before its first map. */
+  private readonly plain = new Map<{ value: Texture }, Texture>()
+
   /** Asks for the map size this view deserves and swaps it in when it arrives. */
   private stream(now: number) {
     const wanted = Math.min(8192, this.pixels * 2 * Math.PI * 0.9)
@@ -149,13 +152,16 @@ export class BodyView {
       const best = this.store.peek(name, size, now)
       const level = this.levels.get(key as SurfaceMap) ?? 0
       if (best && best.size !== level) {
+        if (!this.plain.has(slot)) this.plain.set(slot, slot.value)
         slot.value = best.texture
         this.levels.set(key as SurfaceMap, best.size)
         if (key === 'texture' || key === 'sun') this.loaded = true
       }
-      if (!best || best.size < size) {
+      // The map this slot held has been freed to save memory.
+      if (!best && level > 0) { slot.value = this.plain.get(slot)!; this.levels.delete(key as SurfaceMap) }
+      if (this.pixels > 1.5 && (!best || best.size < size)) {
         // Show something quickly, then sharpen.
-        if (!best) void this.store.request(name, this.store.sizeFor(name, 2048))
+        if (!best) void this.store.request(name, this.store.sizeFor(name, Math.min(wanted, 2048)))
         else void this.store.request(name, size)
       }
     }
@@ -187,7 +193,7 @@ export class BodyView {
     if (!s.body.lobes) this.mesh.geometry = spheres[Math.min(level, o.sphereDetail)]
     const ground = this.look.surface !== undefined && (o.bare || !o.atmospheres)
     if (ground !== this.ground) { this.ground = ground; this.levels.delete('texture') }
-    if (this.pixels > 1.5) this.stream(now)
+    this.stream(now)
 
     if (this.sun && this.corona) {
       const size = s.radius * CORONA_REACH

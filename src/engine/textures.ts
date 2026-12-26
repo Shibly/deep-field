@@ -30,6 +30,8 @@ export class TextureStore {
   private readonly ktx: KTX2Loader
   private readonly anisotropy: number
   maxSize = 4096
+  /** Graphics memory the maps may fill before idle ones are let go, bytes. */
+  budget = 512e6
   pendingCount = 0
   onProgress: (() => void) | null = null
 
@@ -45,6 +47,9 @@ export class TextureStore {
     this.clearStrip.wrapS = ClampToEdgeWrapping
   }
 
+  /** Lets go of a map that a sharper one has replaced. */
+  release(name: string, size: number) { const key = `${size}/${name}`, e = this.cache.get(key); if (e) this.free(key, e) }
+
   /** Smallest shipped size that covers `wanted` pixels around the equator. */
   sizeFor(name: string, wanted: number): number {
     const sizes = (TEXTURES[name]?.sizes ?? [2048]).filter((s) => s <= this.maxSize)
@@ -54,7 +59,7 @@ export class TextureStore {
 
   /** The best map already in memory, up to `size`. */
   peek(name: string, size: number, now: number): Entry | undefined {
-    for (const s of [8192, 4096, 2048]) {
+    for (const s of [8192, 4096, 2048, 512]) {
       if (s > size) continue
       const e = this.cache.get(`${s}/${name}`)
       if (e) { e.used = now; return e }
@@ -75,7 +80,8 @@ export class TextureStore {
           this.cache.set(key, { texture, size, used: keep ? Infinity : performance.now(), bytes: size * (size / 2) * (size === 8192 ? 1 : 4) * 1.33 })
           return texture
         })
-        .catch(() => null)
+        // A dropped connection should not leave a world blank for good, so it may be asked for again.
+        .catch(() => { setTimeout(() => this.pending.delete(key), 6000); return null })
         .finally(() => { this.pendingCount--; this.onProgress?.() })
       this.pending.set(key, p)
     }
@@ -107,15 +113,22 @@ export class TextureStore {
     return t
   }
 
-  /** Frees sharp maps unused for `idleMs`. The 2K set stays so revisits are instant. */
+  /** Frees sharp maps unused for `idleMs`. The 2K set stays so revisits are instant, until memory runs short. The small set always stays. */
   sweep(now: number, idleMs = 20_000) {
-    for (const [key, e] of this.cache) {
-      if (e.size <= 2048 || now - e.used < idleMs) continue
-      ;(e.texture.image as ImageBitmap | undefined)?.close?.()
-      e.texture.dispose()
-      this.cache.delete(key)
-      this.pending.delete(key)
+    const idle = [...this.cache].filter(([, e]) => now - e.used >= idleMs).sort((a, b) => a[1].used - b[1].used)
+    for (const [key, e] of idle) if (e.size > 2048) this.free(key, e)
+    let total = this.bytes
+    for (const [key, e] of idle) {
+      if (total <= this.budget) break
+      if (e.size === 2048) { this.free(key, e); total -= e.bytes }
     }
+  }
+
+  private free(key: string, e: Entry) {
+    ;(e.texture.image as ImageBitmap | undefined)?.close?.()
+    e.texture.dispose()
+    this.cache.delete(key)
+    this.pending.delete(key)
   }
 
   get bytes() { let n = 0; for (const e of this.cache.values()) n += e.bytes; return n }

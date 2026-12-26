@@ -6,7 +6,7 @@ import { type N, t } from './shading.ts'
 
 const BASE = import.meta.env.BASE_URL
 /** Drawn first with no depth, so any radius inside the far plane works. */
-export const SKY_RADIUS = 1000
+export const SKY_RADIUS = 300_000
 
 export interface Star { ra: number; dec: number; mag: number; bv: number; distPc: number; pmRa: number; pmDec: number; hip: number | null; name: string; bayer: string; flam: string; con: string; spect: string }
 
@@ -69,7 +69,7 @@ export class Sky {
 
   private batch(count: number) {
     return new PointBatch(count, {
-      depthTest: false, logDepth: this.logDepth, renderOrder: -150,
+      depthTest: true, logDepth: this.logDepth, renderOrder: -150,
       // `size` carries the magnitude. Brighter stars grow slowly and strengthen fast, as on film.
       shape: (_u: N, mag: N) => {
         const flux = t.pow(t.float(10), t.float(this.uniforms.limit as N).sub(mag).mul(0.4)).toVar()

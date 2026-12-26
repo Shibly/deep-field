@@ -20,7 +20,12 @@ export interface ViewOptions {
   shadows: boolean
   fill: number
   heat: boolean
-  dust: number
+  /** 0 to 1 strength of a planet-wide dust storm on Mars. */
+  storm: number
+  /** Opacity of the ring sheet, lowered when flying among its particles. */
+  ringFade: number
+  /** Shows the ground of Venus without its clouds. */
+  bare: boolean
   sphereDetail: number
 }
 
@@ -62,6 +67,7 @@ export class BodyView {
   private readonly ringMesh?: Mesh
   private readonly levels = new Map<SurfaceMap, number>()
   private loaded = false
+  private ground = false
   private readonly store: TextureStore
   /** Body radius on screen, in pixels, at the last update. */
   pixels = 0
@@ -138,7 +144,7 @@ export class BodyView {
       }
     }
     if (this.sun) { use('sun', this.look.texture); return }
-    use('texture', this.look.texture)
+    use('texture', this.ground ? this.look.surface : this.look.texture)
     use('normal', this.look.normal)
     use('clouds', this.look.clouds)
     use('night', this.look.night)
@@ -163,6 +169,8 @@ export class BodyView {
     this.mesh.scale.set(a * k, c * k, b * k)
     const level = this.pixels > 420 ? 3 : this.pixels > 90 ? 2 : this.pixels > 14 ? 1 : 0
     this.mesh.geometry = spheres[Math.min(level, o.sphereDetail)]
+    const ground = this.look.surface !== undefined && (o.bare || !o.atmospheres)
+    if (ground !== this.ground) { this.ground = ground; this.levels.delete('texture') }
     if (this.pixels > 1.5) this.stream(now)
 
     if (this.sun && this.corona) {
@@ -181,7 +189,8 @@ export class BodyView {
     u.radius.value = s.radius
     u.fill.value = o.fill
     u.shadows.value = o.shadows ? 1 : 0
-    u.heat.value = o.heat ? 1 : 0
+    u.heat.value = o.heat && s.body.id === 'mercury' ? 1 : 0
+    u.storm.value = o.storm; u.drift.value = realSeconds * 0.02
     u.sunAngle.value = occluders.sunAngle
     u.occluderCount.value = o.shadows ? occluders.list.length : 0
     occluders.list.forEach((p, i) => { toThree(p, v); u.occluders.array[i].set(v.x, v.y, v.z, occluders.radius[i]) })
@@ -190,7 +199,7 @@ export class BodyView {
       // Clouds turn slightly faster than the ground, about one extra lap in 60 days.
       u.cloudShift.value = -((simSeconds / 86_400 / 60) % 1)
     }
-    if (this.look.style === 'gas') u.flow.value = (realSeconds * 0.012) % 1
+    if (this.look.style === 'gas') u.flow.value = this.ground ? 0 : (realSeconds * 0.012) % 1
 
     if (this.ringMesh && this.ring && this.look.ring) {
       this.ringMesh.visible = o.rings
@@ -200,12 +209,12 @@ export class BodyView {
       const r = this.ring.uniforms
       r.sun.value.copy(u.sun.value); r.pole.value.copy(u.pole.value)
       r.range.value.set(inner, outer); r.radius.value = s.radius; r.polar.value = c / a
-      r.shadows.value = o.shadows ? 1 : 0; r.fill.value = o.fill
+      r.fade.value = o.ringFade; r.shadows.value = o.shadows ? 1 : 0; r.fill.value = o.fill
       u.ringRange.value.set(inner, outer); u.ringOn.value = o.rings ? 1 : 0
     }
 
     if (this.airMesh && this.air && this.look.atmosphere) {
-      const show = o.atmospheres && this.pixels > 12
+      const show = o.atmospheres && !this.ground && this.pixels > 12
       this.airMesh.visible = show
       if (show) {
         const top = (1 + this.look.atmosphere.height) * HULL
@@ -217,7 +226,7 @@ export class BodyView {
         this.air.uniforms.eye.value.set(...eye)
         this.air.uniforms.sun.value.set(...local(occluders.sun, 1 / (a * k))).normalize()
         this.air.uniforms.strength.value = Math.min(1, (this.pixels - 12) / 20)
-        this.air.uniforms.dust.value = o.dust
+        this.air.uniforms.dust.value = this.look.dusty ? 1 + o.storm * 5 : 1
         this.airMesh.material = Math.hypot(...eye) < top ? this.air.inside : this.air.outside
       }
     }

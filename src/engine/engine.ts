@@ -1,12 +1,18 @@
 import { ACESFilmicToneMapping, Color, type Mesh, RenderPipeline, Scene, Vector3, WebGPURenderer } from 'three/webgpu'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { CORE_BODIES } from '../data/bodies.ts'
+import { type Catalogue, loadCatalogue, minorMoonBody, probeBody, smallBody } from '../data/catalogue.ts'
+import { FEATURES, type Feature, featuresOf } from '../data/features.ts'
 import type { Body } from '../data/types.ts'
-import { AU, type Vec3, dot, len, norm, scale, sub } from '../ephemeris/vec.ts'
+import { relativePosition } from '../ephemeris/system.ts'
+import { AU, DEG, type Vec3, add, dot, len, norm, scale, sub } from '../ephemeris/vec.ts'
 import { type AppState, type Quality, useStore } from '../state/store.ts'
 import { BodyView, type ViewOptions } from './bodyView.ts'
 import { CameraRig, type ViewPose } from './camera.ts'
 import { Clock } from './clock.ts'
+import { SmallCloud } from './cloud.ts'
+import { CometView } from './comet.ts'
+import { RING_POINT, RingField, ringPoint } from './ringField.ts'
 import { toThree } from './frame.ts'
 import { Input } from './input.ts'
 import { LineBatch, type PointBatch } from './lines.ts'
@@ -72,6 +78,17 @@ export class Engine {
   readonly screen = new Map<string, ScreenPoint>()
   private readonly host: HTMLElement
   private stop: (() => void)[] = []
+  catalogue: Catalogue | null = null
+  private cloud: SmallCloud | null = null
+  private readonly comets = new Map<string, CometView>()
+  private ringField: RingField | null = null
+  private storm = 0
+  private fill = 0
+  /** Planet whose little-known moons are loaded. */
+  private minorsOf: string | null = null
+  /** Bodies added because someone asked for them, oldest first. */
+  private guests: string[] = []
+  private lastMs = 0
 
   constructor(host: HTMLElement) {
     this.host = host
@@ -111,7 +128,9 @@ export class Engine {
 
     this.world.update(this.clock.ms, this.scaleParams)
     this.overview(0)
+    this.lastMs = this.clock.ms
     void this.loadSky()
+    void this.loadSmall()
     this.running = true
     this.last = performance.now()
     renderer.setAnimationLoop((now: number) => this.frame(now))
@@ -126,6 +145,64 @@ export class Engine {
     if (small) { sky.setMap(small); this.scene.add(sky.milkyWay) }
     if (this.tier.faintStars) { const f = await sky.loadFaint().catch(() => null); if (f) this.scene.add(f.mesh) }
     if (this.tier.maxTexture >= 4096) { const big = await this.textures.request('milky-way', 4096); if (big) sky.setMap(big) }
+  }
+
+  private async loadSmall() {
+    const c = await loadCatalogue()
+    if (!this.running) return
+    this.catalogue = c
+    for (const id of ['ceres', 'eris', 'haumea', 'makemake']) { const r = c.smallById.get(id); if (r) this.world.add(smallBody(r, c.tables[id])) }
+    if (c.small.length) {
+      this.cloud = new SmallCloud(c.small, this.logDepth)
+      this.scene.add(this.cloud.points.mesh)
+      for (const s of this.world.list) this.cloud.hide(s.body.id, true)
+    }
+    useStore.setState({ catalogueReady: true })
+  }
+
+  /** Brings any catalogued object into the scene. False when nothing has that id. */
+  activate(id: string): boolean {
+    if (this.world.states.has(id)) return true
+    const c = this.catalogue
+    if (id === RING_POINT) { this.world.add(ringPoint()); this.place(id); return true }
+    if (!c) return false
+    const row = c.smallById.get(id)
+    const minor = row ? undefined : c.moons.find((m) => m.id === id)
+    if (row) { this.world.add(smallBody(row, c.tables[id])); this.cloud?.hide(id, true) }
+    else if (minor) this.world.add(minorMoonBody(minor))
+    else if (c.probes[id]) this.world.add(probeBody(id, c.probes[id]))
+    else return false
+    this.place(id)
+    this.guests.push(id)
+    const s = useStore.getState()
+    while (this.guests.length > 10) {
+      const old = this.guests.find((g) => g !== id && g !== s.selected && g !== this.rig.target)
+      if (!old) break
+      this.retire(old)
+    }
+    return true
+  }
+
+  private place(id: string) { this.world.place(this.world.get(id), this.clock.ms, this.scaleParams); this.project() }
+
+  private retire(id: string) {
+    this.guests = this.guests.filter((g) => g !== id)
+    this.world.remove(id)
+    this.screen.delete(id); this.paths.delete(id)
+    this.views.get(id)?.dispose(); this.views.delete(id)
+    this.comets.get(id)?.dispose(); this.comets.delete(id)
+    this.cloud?.hide(id, false)
+  }
+
+  /** Loads a planet's many small moons while it is the centre of attention, and lets them go after. */
+  private updateMinors(state: AppState) {
+    if (!this.catalogue) return
+    const f = this.world.get(this.rig.target)
+    const root = (f.parent ?? f).body.id
+    if (root === this.minorsOf) return
+    this.minorsOf = root
+    for (const s of [...this.world.list]) if (s.body.minor && s.body.parent !== root && s.body.id !== state.selected && !this.guests.includes(s.body.id)) this.retire(s.body.id)
+    for (const m of this.catalogue.moons) if (m.parent === root) this.world.add(minorMoonBody(m))
   }
 
   private onState(s: AppState, p: AppState) {
@@ -184,9 +261,9 @@ export class Engine {
 
   /** Goes to a body, arriving on its sunlit side with a little shadow showing. */
   focus(id: string, pose: Partial<ViewPose> = {}, seconds = 2.8) {
-    const s = this.world.states.get(id)
-    if (!s) return
-    const f = FRAMING[id] ?? { distance: s.body.kind === 'moon' ? 4.6 : 4.2, pitch: 0.2 }
+    if (!this.activate(id)) return
+    const s = this.world.get(id)
+    const f = FRAMING[id] ?? { distance: s.body.kind === 'moon' ? 4.6 : s.body.kind === 'comet' ? 26 : 4.2, pitch: 0.2 }
     const toSun = norm(scale(s.pos, -1))
     const yaw = id === 'sun' ? this.rig.pose().yaw : Math.atan2(toSun[1], toSun[0]) + 0.85
     const narrow = this.width < this.height ? 1.5 : 1
@@ -194,7 +271,29 @@ export class Engine {
     useStore.setState({ focus: id, flying: false })
   }
 
-  select(id: string | null) { useStore.setState({ selected: id }) }
+  /** Selects a body, or a place on one given as "body/place". */
+  select(id: string | null) {
+    // Ids with a colon, such as "mission:luna-3", have a panel but no place in the scene.
+    if (id && !id.includes(':') && !this.activate(id.split('/')[0])) return
+    useStore.setState({ selected: id })
+  }
+
+  /** Selects and travels in one step. Places are viewed from above and the view turns with the ground. */
+  goTo(id: string, seconds?: number) {
+    this.select(id)
+    const place = FEATURES.find((f) => f.id === id)
+    if (place) { this.visit(place, seconds); return }
+    if (!this.world.states.has(id)) return
+    if (id === RING_POINT) this.focus(id, { distance: 26, pitch: 0.3 }, seconds)
+    else this.focus(id, {}, seconds)
+  }
+
+  private visit(f: Feature, seconds = 2.8) {
+    const km = this.world.get(f.body).body.radii[0]
+    const wide = /basin|system|sheet|Highland|region|cap|plain|terrain|Desert|Sea|forest/i.test(f.kind)
+    this.rig.flyTo(this.world, { target: f.body, yaw: f.lon * DEG, pitch: (f.lat - Math.sign(f.lat || 1) * 9) * DEG, distance: 1 + (wide ? 1.1 : km > 4000 ? 0.42 : 0.75), locked: true }, seconds)
+    useStore.setState({ focus: f.body, flying: false })
+  }
 
   setFlying(on: boolean) {
     if (on) this.rig.enterFly(this.world); else this.rig.leaveFly(this.world)
@@ -234,7 +333,9 @@ export class Engine {
     const state = useStore.getState()
     this.clock.tick(dt)
     this.stepScale(dt)
-    this.world.update(this.clock.ms, this.scaleParams)
+    this.updateMinors(state)
+    this.world.update(this.clock.ms, this.scaleParams, this.clock.ms - this.lastMs)
+    this.lastMs = this.clock.ms
     this.input.update(dt)
     this.rig.update(this.world, dt, this.width, this.height)
     this.rig.setDepthRange(this.nearestSurface(), this.logDepth)
@@ -242,6 +343,7 @@ export class Engine {
     this.updateBodies(state, now)
     this.updateSky(state)
     this.updateLines(state)
+    this.updateSmall(state, dt)
     this.pipeline.render()
     this.overlay.draw(this.marks(state), this.width, this.height, this.hovered)
 
@@ -279,9 +381,38 @@ export class Engine {
       p.x = (v.x * 0.5 + 0.5) * this.width; p.y = (0.5 - v.y * 0.5) * this.height
       p.r = (s.radius / Math.max(z, s.radius * 0.02)) * ppr
       p.distance = distance
-      p.visible = front && p.x > -p.r && p.x < this.width + p.r && p.y > -p.r && p.y < this.height + p.r
+      p.visible = !s.hidden && front && p.x > -p.r && p.x < this.width + p.r && p.y > -p.r && p.y < this.height + p.r
       this.screen.set(s.body.id, p)
     }
+  }
+
+  private updateSmall(state: AppState, dt: number) {
+    const cloud = this.cloud
+    if (cloud) {
+      cloud.update(this.clock.ms, this.scaleParams, this.rig.position, this.renderer.getPixelRatio(), state.settings.smallBodies)
+      this.batchFrame(cloud.points)
+      // Beside a planet the belt is only backdrop.
+      const t = this.world.get(this.rig.target), root = t.parent ?? t
+      cloud.points.uniforms.opacity.value = root.body.kind === 'star' ? 0.75 : 0.75 - 0.5 * Math.min(1, (this.screen.get(root.body.id)?.r ?? 0) / 80)
+    }
+    for (const s of this.world.list) {
+      if (s.body.kind !== 'comet') continue
+      let c = this.comets.get(s.body.id)
+      if (!c) { this.comets.set(s.body.id, (c = new CometView())); this.scene.add(c.group) }
+      const h = 3_600_000
+      const a = relativePosition(s.body, this.clock.ms - h), b = relativePosition(s.body, this.clock.ms + h)
+      c.update(s, this.scaleParams, this.rig.position, sub(b, a), this.real)
+    }
+    const ring = this.world.states.get(RING_POINT)
+    const near = ring && len(sub(ring.drawn, this.rig.position)) < ring.radius * 900
+    if (ring && near) {
+      if (!this.ringField) { this.ringField = new RingField(); this.scene.add(this.ringField.mesh) }
+      this.ringField.update(ring, this.rig.position, this.clock.ms, scale(ring.pos, -1))
+    }
+    if (this.ringField) this.ringField.mesh.visible = !!near
+    // A place visited at night gets even light, or there would be nothing to see.
+    this.fill += ((state.settings.nightFill || this.rig.locked ? 1 : 0) - this.fill) * (1 - Math.exp(-2.5 * dt))
+    this.storm += ((state.lenses.storm ? 1 : 0) - this.storm) * (1 - Math.exp(-1.1 * dt))
   }
 
   /** Bodies that can cast a shadow on `s` now, from true geometry in units of its radius. */
@@ -293,7 +424,7 @@ export class Engine {
     const found: { p: Vec3; r: number }[] = []
     const root = s.parent ?? s
     for (const o of this.world.list) {
-      if (o === s || (o !== root && o.parent !== root)) continue
+      if (o === s || o.body.minor || (o !== root && o.parent !== root)) continue
       const d = sub(o.pos, s.pos)
       const along = dot(d, sun)
       if (along <= 0) continue
@@ -309,12 +440,13 @@ export class Engine {
   private updateBodies(state: AppState, now: number) {
     const o = state.settings
     const options: ViewOptions = {
-      atmospheres: o.atmospheres, clouds: o.clouds, rings: o.rings, shadows: o.shadows, fill: o.nightFill ? 0.32 : 0.0035, heat: false, dust: 1, sphereDetail: this.tier.sphereDetail,
+      atmospheres: o.atmospheres, clouds: o.clouds, rings: o.rings, shadows: o.shadows, fill: 0.0035 + this.fill * 0.32, heat: state.lenses.heat, bare: state.lenses.bare, storm: this.storm, ringFade: this.ringField?.mesh.visible ? 0.16 : 1, sphereDetail: this.tier.sphereDetail,
     }
     const ppr = this.pixelsPerRadian * this.renderer.getPixelRatio()
     for (const s of this.world.list) {
       const p = this.screen.get(s.body.id)!
       let view = this.views.get(s.body.id)
+      if (s.hidden || s.body.kind === 'probe') continue
       const big = p.r > 0.35 || (s.body.look.ring && p.r > 0.1)
       if (!view) {
         if (!p.visible || !big) continue
@@ -364,12 +496,13 @@ export class Engine {
     const close = system.body.kind === 'star' ? 0 : Math.min(1, (this.screen.get(system.body.id)?.r ?? 0) / (this.height * 0.12))
     for (const s of this.world.list) {
       const kind = s.body.kind
-      if (kind === 'star') continue
+      if (kind === 'star' || kind === 'probe' || s.hidden || s.held || (s.body.minor && s.body.id !== state.selected) || s.body.id === RING_POINT) continue
       const isSelected = s.body.id === state.selected
       const on = kind === 'moon' ? o.moonOrbits : kind === 'planet' || kind === 'dwarf' ? o.planetOrbits : o.smallOrbits
       if (!on && !isSelected) continue
       let alpha = 0.62
       if (kind === 'moon') {
+        if (system.body.kind !== 'star' && s.parent !== system && !isSelected) continue
         // Moon paths appear as their system opens up.
         const parent = s.parent!
         const px = (len(sub(s.drawn, parent.drawn)) / Math.max(this.screen.get(parent.body.id)!.distance, 1e-12)) * this.pixelsPerRadian
@@ -390,6 +523,7 @@ export class Engine {
   private marks(state: AppState): Mark[] {
     const o = state.settings
     const out: Mark[] = []
+    const target = this.world.get(this.rig.target), system = target.parent ?? target
     const discs = this.world.list.map((s) => ({ s, p: this.screen.get(s.body.id)! })).filter((d) => d.p.visible && d.p.r > 4)
     for (const s of this.world.list) {
       const p = this.screen.get(s.body.id)!
@@ -402,13 +536,15 @@ export class Engine {
         const px = Math.hypot(p.x - parent.x, p.y - parent.y)
         const reach = (len(sub(s.drawn, s.parent!.drawn)) / Math.max(parent.distance, 1e-12)) * this.pixelsPerRadian
         // Small moons wait until their system fills more of the view.
-        const from = s.body.radii[0] > 180 ? 40 : 230
-        alpha = Math.min(1, Math.max(0, (reach - from) / 50)) * (px < 14 ? 0 : 1)
+        if (system.body.kind !== 'star' && s.parent !== system) continue
+        const from = s.body.minor ? 120 : s.body.radii[0] > 180 ? 40 : 230
+        alpha = Math.min(1, Math.max(0, (reach - from) / 50)) * (px < 14 ? 0 : 1) * (s.body.minor && this.hovered !== s.body.id ? 0.42 : 1)
       }
       if (alpha <= 0.02) continue
       // Hidden behind a nearer body.
       if (discs.some((d) => d.s !== s && d.p.distance < p.distance && Math.hypot(d.p.x - p.x, d.p.y - p.y) < d.p.r)) continue
-      const named = kind === 'moon' ? o.moonNames : kind === 'asteroid' || kind === 'comet' || kind === 'probe' ? o.smallNames : o.planetNames
+      if (s.body.id === RING_POINT) continue
+      const named = s.body.minor ? false : kind === 'moon' ? o.moonNames : kind === 'asteroid' || kind === 'comet' || kind === 'probe' ? o.smallNames : o.planetNames
       const show = named || selected || this.hovered === s.body.id
       const fill = p.r > this.height * 0.3 && !selected
       out.push({
@@ -416,7 +552,44 @@ export class Engine {
         priority: selected ? 1e9 : kind === 'star' ? 1e8 : (kind === 'moon' ? 0 : 1e6) + s.body.radii[0], size: kind === 'moon' ? 12 : 13,
       })
     }
+    this.placeMarks(state, out)
     return out
+  }
+
+  /** Named places on the body being viewed, once it is large enough to tell them apart. */
+  private placeMarks(state: AppState, out: Mark[]) {
+    const s = this.world.get(this.rig.target)
+    const p = this.screen.get(s.body.id)
+    if (!p || p.r < this.height * 0.16) return
+    for (const f of featuresOf(s.body.id)) {
+      const selected = state.selected === f.id
+      if (!state.settings.placeNames && !selected) continue
+      const at = this.surfacePoint(s, f.lat, f.lon)
+      const rel = sub(at, this.rig.position)
+      const normal = sub(at, s.drawn)
+      const facing = -dot(norm(rel), norm(normal))
+      if (facing < 0.12) continue
+      const q = this.toScreen(rel)
+      if (!q) continue
+      out.push({ id: f.id, text: f.name, x: q.x, y: q.y, r: 0, color: '#eceae4', alpha: Math.min(1, (facing - 0.12) * 4), selected, dot: true, priority: selected ? 1e9 : -1, size: 12, anchor: 'right' })
+    }
+  }
+
+  /** Drawn position of a surface point, scene units. */
+  surfacePoint(s: BodyState, lat: number, lon: number): Vec3 {
+    const [a, b, c] = s.body.radii, o = s.orientation, k = s.radius / a
+    const x = Math.cos(lat * DEG) * Math.cos(lon * DEG), y = Math.cos(lat * DEG) * Math.sin(lon * DEG), z = Math.sin(lat * DEG)
+    return add(s.drawn, add(add(scale(o.x, x * a * k), scale(o.y, y * b * k)), scale(o.z, z * c * k)))
+  }
+
+  /** Pixels for a point given relative to the camera in ecliptic axes, or null when behind it. */
+  toScreen(rel: Vec3) { toThree(rel, v); return this.projectScene(v) }
+
+  private projectScene(w: Vector3) {
+    w.applyMatrix4(this.rig.camera.matrixWorldInverse)
+    if (w.z >= 0) return null
+    w.applyMatrix4(this.rig.camera.projectionMatrix)
+    return { x: (w.x * 0.5 + 0.5) * this.width, y: (0.5 - w.y * 0.5) * this.height }
   }
 
   /** The body under a point, with a generous reach for small targets. */
@@ -435,7 +608,10 @@ export class Engine {
       const score = d <= p.r ? p.distance * 1e-9 - 1 / (1 + p.distance) : d
       if (score < bestScore) { best = s.body.id; bestScore = score }
     }
-    return best ?? this.overlay.hit(x, y)
+    if (!best || best === 'sun') best = this.overlay.hit(x, y) ?? best
+    // Labels of places win over the ground they sit on.
+    else { const label = this.overlay.hit(x, y); if (label?.startsWith(`${best}/`)) best = label }
+    return best ?? this.cloud?.pick(x, y, touch ? 16 : 8, (w) => this.projectScene(w))?.id ?? null
   }
 
   get stats() { return { frameMs: this.governor.average, resolution: this.governor.scale, textureBytes: this.textures.bytes, views: this.views.size, lines: this.lines.count, meshes: (this.scene.children as Mesh[]).length } }

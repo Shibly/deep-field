@@ -1,0 +1,51 @@
+/** Named places, planetocentric latitude and east longitude in degrees (IAU Gazetteer; landing sites from mission teams). */
+export interface Feature { id: string; body: string; name: string; lat: number; lon: number; kind: string; note: string }
+
+const f = (body: string, name: string, lat: number, lon: number, kind: string, note: string): Feature =>
+  ({ id: `${body}/${name.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-')}`, body, name, lat, lon, kind, note })
+
+export const FEATURES: Feature[] = [
+  f('mercury', 'Caloris Planitia', 31.5, 162.7, 'Impact basin', 'About 1,550 km across. The shock of the impact broke up the ground on the opposite side of the planet.'),
+  f('mercury', 'Rachmaninoff', 27.6, 57.4, 'Impact basin', 'A double-ringed basin whose floor holds some of the youngest lava on Mercury.'),
+  f('venus', 'Maxwell Montes', 65.2, 3.3, 'Mountains', 'The highest ground on Venus, about 11 km above the average level. Its summits have a radar-bright, metallic frost.'),
+  f('venus', 'Maat Mons', 0.5, -165.4, 'Volcano', 'The tallest volcano on Venus. A vent on its flank changed shape in 1991.'),
+  f('venus', 'Aphrodite Terra', -5.8, 104.8, 'Highland', 'A highland about the size of Africa along the equator.'),
+  f('earth', 'Mount Everest', 27.99, 86.93, 'Mountain', 'The highest point above sea level, 8,849 m.'),
+  f('earth', 'Amazon basin', -4, -63, 'Rainforest', 'The largest rainforest and the largest river system by flow.'),
+  f('earth', 'Sahara', 23, 12, 'Desert', 'The largest hot desert. Its dust fertilises the Amazon.'),
+  f('earth', 'Great Barrier Reef', -18.3, 147.7, 'Reef', 'The largest structure built by living things.'),
+  f('earth', 'Antarctica', -82, 60, 'Ice sheet', 'Holds about 60 percent of the world’s fresh water.'),
+  f('moon', 'Tranquility Base', 0.674, 23.473, 'Landing site', 'Neil Armstrong and Buzz Aldrin landed here on 20 July 1969.'),
+  f('moon', 'Tycho', -43.3, -11.2, 'Crater', 'A young crater, about 108 million years old, whose bright rays cross much of the near side.'),
+  f('moon', 'Copernicus', 9.6, -20.1, 'Crater', 'A 93 km crater with terraced walls, visible through binoculars.'),
+  f('moon', 'Mare Imbrium', 34.7, -14.9, 'Lava plain', 'Lava filled this giant impact basin more than three billion years ago.'),
+  f('moon', 'South Pole–Aitken basin', -53, -169, 'Impact basin', 'About 2,500 km wide, the largest and oldest basin recognised on the Moon.'),
+  f('moon', 'Taurus–Littrow', 20.19, 30.77, 'Landing site', 'Apollo 17 landed here in December 1972, the last crewed landing of the programme.'),
+  f('mars', 'Olympus Mons', 18.65, -133.8, 'Volcano', 'The tallest volcano known, about 600 km across.'),
+  f('mars', 'Valles Marineris', -14, -59.2, 'Canyon system', 'More than 4,000 km long and up to 7 km deep.'),
+  f('mars', 'Hellas Planitia', -42.4, 70.5, 'Impact basin', 'About 2,300 km wide and 7 km deep, the lowest ground on Mars.'),
+  f('mars', 'Jezero crater', 18.38, 77.58, 'Landing site', 'Perseverance landed in February 2021 beside an ancient river delta.'),
+  f('mars', 'Gale crater', -5.4, 137.8, 'Landing site', 'Curiosity landed in August 2012 and found that a lake once stood here.'),
+  f('mars', 'Tharsis Montes', 1.6, -112.6, 'Volcanoes', 'Three great shield volcanoes in a row on the Tharsis bulge.'),
+  f('mars', 'Planum Boreum', 87, 0, 'Polar cap', 'Layers of water ice and dust that record past climates.'),
+  f('io', 'Loki Patera', 13, 51.2, 'Volcano', 'Io’s most powerful volcano, a lava lake about 200 km across.'),
+  f('io', 'Pele', -18.7, 104.7, 'Volcano', 'Its plume laid down a red ring of sulphur more than 1,000 km wide.'),
+  f('europa', 'Conamara Chaos', 9.7, 87.3, 'Chaos terrain', 'Rafts of ice that broke, shifted and froze again.'),
+  f('europa', 'Pwyll', -25.2, 88.6, 'Crater', 'A young crater with bright rays of clean ice.'),
+  f('ganymede', 'Galileo Regio', 47, -129.6, 'Dark region', 'The largest piece of old, dark crust on Ganymede.'),
+  f('callisto', 'Valhalla', 14.7, -56, 'Impact basin', 'Rings reach 3,800 km across, the largest such structure known.'),
+  f('titan', 'Kraken Mare', 68, 50, 'Sea', 'The largest sea of liquid methane.'),
+  f('titan', 'Huygens landing site', -10.2, 167.7, 'Landing site', 'Huygens touched down on 14 January 2005.'),
+  f('titan', 'Xanadu', -15, -100, 'Highland', 'A bright region of water ice hills and river channels.'),
+  f('enceladus', 'Tiger stripes', -80, 40, 'Fractures', 'Four warm cracks from which the plumes erupt.'),
+  f('mimas', 'Herschel', -1.4, -111.8, 'Crater', '139 km wide, almost a third of the moon.'),
+  f('tethys', 'Odysseus', 32.8, -128.9, 'Crater', '445 km across, now relaxed almost flat.'),
+  f('iapetus', 'Cassini Regio', -28, -92, 'Dark region', 'The dark side, named after the moon’s discoverer.'),
+  f('triton', 'Leviathan Patera', 17, 28.5, 'Ice volcano', 'Possibly the centre of a huge ice volcano.'),
+  f('pluto', 'Sputnik Planitia', 20, 180, 'Glacier', 'A basin about 1,000 km wide filled with slowly churning nitrogen ice.'),
+  f('pluto', 'Belton Regio', -10, 85, 'Dark region', 'A long dark patch coated in complex organic compounds.'),
+  f('charon', 'Mordor Macula', 80, 60, 'Dark region', 'The red polar cap. Its informal name was given by the New Horizons team.'),
+  f('ceres', 'Occator', 19.8, -120.7, 'Crater', 'Holds the brightest spots on Ceres, deposits of sodium carbonate.'),
+  f('ceres', 'Ahuna Mons', -10.5, -44, 'Mountain', 'A lone ice volcano about 4 km high.'),
+]
+export const featuresOf = (body: string) => FEATURES.filter((x) => x.body === body)

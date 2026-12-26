@@ -113,9 +113,11 @@ export class PointBatch {
   readonly geometry = new InstancedBufferGeometry()
   readonly place: InstancedBufferAttribute
   readonly tint: InstancedBufferAttribute
+  /** Multiplies every point size, for the display's pixel ratio. */
+  readonly sizeScale: { value: number } = t.uniform(1)
 
   /** `place` holds xyz and size in pixels; `tint` holds linear rgb and strength. */
-  constructor(count: number, options: { depthTest: boolean; logDepth: boolean; renderOrder: number; shape?: (u: N, size: N, tint: N) => { size: N; strength: N } }) {
+  constructor(count: number, options: { depthTest: boolean; logDepth: boolean; renderOrder: number; shape?: (u: N, size: N, tint: N) => { size: N; strength: N }; move?: (p: N) => N }) {
     this.place = new InstancedBufferAttribute(new Float32Array(count * 4), 4)
     this.tint = new InstancedBufferAttribute(new Float32Array(count * 4), 4)
     const g = this.geometry
@@ -125,8 +127,8 @@ export class PointBatch {
     g.instanceCount = count
     const u = this.uniforms as N
     const P = t.attribute('ptPlace', 'vec4'), T = t.attribute('ptTint', 'vec4')
-    const { size, strength } = options.shape?.(u, P.w, T) ?? { size: P.w, strength: T.w }
-    const view = t.modelViewMatrix.mul(t.vec4(P.xyz, 1))
+    const { size, strength } = options.shape?.(u, P.w, T) ?? { size: P.w.mul(this.sizeScale), strength: T.w.mul(t.step(0.001, P.w)) }
+    const view = t.modelViewMatrix.mul(t.vec4(options.move?.(P.xyz) ?? P.xyz, 1))
     const clip = t.cameraProjectionMatrix.mul(view)
     const m = new NodeMaterial()
     m.vertexNode = t.select(view.z.greaterThan(0).or(strength.lessThanEqual(0)), t.vec4(0, 0, -2, 1), t.vec4(clip.xy.add(t.positionGeometry.xy.mul(size).div(u.viewport).mul(clip.w)), clip.zw))

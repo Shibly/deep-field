@@ -1,6 +1,6 @@
 import { MeshBasicNodeMaterial, type Texture, Vector2, Vector3, Vector4 } from 'three/webgpu'
 import type { Look } from '../../data/types.ts'
-import { MAX_OCCLUDERS, type N, chapman, sunVisibility, t } from '../shading.ts'
+import { MAX_OCCLUDERS, type N, chapman, fbm, sunVisibility, t } from '../shading.ts'
 
 export interface SurfaceUniforms {
   sun: { value: Vector3 }
@@ -17,6 +17,9 @@ export interface SurfaceUniforms {
   clouds: { value: number }
   flow: { value: number }
   heat: { value: number }
+  /** 0 clear to 1 planet-wide dust storm, with its drift. */
+  storm: { value: number }
+  drift: { value: number }
   ringRange: { value: Vector2 }
   ringOn: { value: number }
   shadows: { value: number }
@@ -35,7 +38,7 @@ export function createSurfaceMaterial(look: Look, blank: Texture, flatNormal: Te
   const u = {
     sun: t.uniform(new Vector3(1, 0, 0)), pole: t.uniform(new Vector3(0, 1, 0)), gain: t.uniform(look.gain ?? 1), fill: t.uniform(0),
     occluders: t.uniformArray(Array.from({ length: MAX_OCCLUDERS }, () => new Vector4())), occluderCount: t.uniform(0, 'int'), sunAngle: t.uniform(0.00465),
-    radius: t.uniform(1), cloudShift: t.uniform(0), clouds: t.uniform(1), flow: t.uniform(0), heat: t.uniform(0),
+    radius: t.uniform(1), cloudShift: t.uniform(0), clouds: t.uniform(1), flow: t.uniform(0), heat: t.uniform(0), storm: t.uniform(0), drift: t.uniform(0),
     ringRange: t.uniform(new Vector2(1, 2)), ringOn: t.uniform(0), shadows: t.uniform(1), relief: t.uniform(1),
   } as N
 
@@ -98,6 +101,13 @@ export function createSurfaceMaterial(look: Look, blank: Texture, flatNormal: Te
     )
   } else albedo = map('texture', blank).sample(uv).rgb
   albedo = albedo.mul(u.gain).toVar()
+  if (look.dusty) {
+    // Storm fronts spread and churn; only the tallest volcanoes would stay clear of a real one.
+    const q = t.vec3(t.positionLocal).mul(2.6)
+    const swirl = fbm(q.add(t.vec3(u.drift, u.drift.mul(0.3), 0)).add(fbm(q.mul(1.7), 3).mul(1.4)), 5).toVar()
+    const cover = t.smoothstep(t.float(1.05).sub(u.storm.mul(1.1)), t.float(1.5).sub(u.storm.mul(1.1)), swirl.add(0.25)).mul(u.storm).toVar()
+    albedo = t.mix(albedo, t.vec3(0.66, 0.42, 0.24).mul(swirl.mul(0.5).add(0.72)), cover.mul(0.94)).toVar()
+  }
 
   let lit: N
   let extra: N = t.vec3(0)
@@ -152,8 +162,8 @@ export function createSurfaceMaterial(look: Look, blank: Texture, flatNormal: Te
 
   // Optional false-colour surface temperature for airless, slowly turning bodies.
   const kelvin = t.pow(t.max(mu0g, 0), 0.25)
-  const hot = t.mix(t.vec3(0.05, 0.09, 0.32), t.mix(t.vec3(0.75, 0.16, 0.22), t.vec3(1, 0.86, 0.42), t.smoothstep(0.72, 1, kelvin)), t.smoothstep(0.1, 0.75, kelvin))
-  color = t.mix(color, hot.mul(t.float(0.65).add(albedo.r.mul(0.7))), u.heat)
+  const hot = t.mix(t.vec3(0.03, 0.05, 0.16), t.mix(t.vec3(0.42, 0.05, 0.09), t.vec3(0.95, 0.55, 0.13), t.smoothstep(0.7, 1, kelvin)), t.smoothstep(0.1, 0.72, kelvin))
+  color = t.mix(color, hot.mul(t.float(0.45).add(albedo.r.mul(0.9))), u.heat)
 
   const material = new MeshBasicNodeMaterial()
   material.colorNode = t.vec4(color, 1)

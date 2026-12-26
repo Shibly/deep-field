@@ -12,6 +12,9 @@ export interface Settings {
   planetOrbits: boolean
   moonOrbits: boolean
   smallOrbits: boolean
+  /** Points for thousands of asteroids and comets. */
+  smallBodies: boolean
+  placeNames: boolean
   distances: boolean
   constellations: boolean
   constellationNames: boolean
@@ -34,10 +37,13 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  planetNames: true, moonNames: true, smallNames: true, planetOrbits: true, moonOrbits: true, smallOrbits: true, distances: false,
+  planetNames: true, moonNames: true, smallNames: false, planetOrbits: true, moonOrbits: true, smallOrbits: false, smallBodies: true, placeNames: true, distances: false,
   constellations: false, constellationNames: false, starNames: false, deepSkyNames: false, atmospheres: true, clouds: true, rings: true, stars: true, milkyWay: true,
   grid: false, ecliptic: false, equator: false, axes: false, nightFill: false, shadows: true, bloom: true, lensEffects: true, solarActivity: true,
 }
+
+/** Special ways of looking at one body. They reset on reload. */
+export interface Lenses { heat: boolean; bare: boolean; storm: boolean }
 
 export interface AppState {
   mode: Mode
@@ -55,11 +61,15 @@ export interface AppState {
   /** Tier in use, which differs from `quality` only on automatic. */
   activeQuality: Quality
   settings: Settings
+  lenses: Lenses
+  /** Turns true once asteroids, comets, minor moons and spacecraft can be searched. */
+  catalogueReady: boolean
   immersive: boolean
   leftOpen: boolean
   rightOpen: boolean
   leftWidth: number
   rightWidth: number
+  dialog: 'search' | 'settings' | null
   renderer: 'WebGPU' | 'WebGL 2' | null
   ready: boolean
   failure: string | null
@@ -71,8 +81,8 @@ export const useStore = create<AppState>()(
   persist(
     (set) => ({
       mode: 'solar', selected: null, focus: 'sun', flying: false, nowMs: Date.now(), playing: true, rate: 1, scale: 'cinematic',
-      quality: 'auto', activeQuality: 'high', settings: DEFAULT_SETTINGS, immersive: false, leftOpen: true, rightOpen: true, leftWidth: 264, rightWidth: 368,
-      renderer: null, ready: false, failure: null,
+      quality: 'auto', activeQuality: 'high', settings: DEFAULT_SETTINGS, lenses: { heat: false, bare: false, storm: false }, catalogueReady: false, immersive: false, leftOpen: true, rightOpen: true, leftWidth: 272, rightWidth: 372,
+      dialog: null, renderer: null, ready: false, failure: null,
       set: (patch) => set(patch),
       setSetting: (key, value) => set((s) => ({ settings: { ...s.settings, [key]: value } })),
     }),

@@ -63,11 +63,14 @@ const TUMBLING: Record<string, Spin> = {
 /** Mean radii in km from JPL's satellite tables for moons the PCK kernel omits. */
 const FALLBACK_RADIUS: Record<string, number> = { himalia: 69.8, nix: 19.3, hydra: 17.6, kerberos: 6, styx: 5.2, nereid: 170 }
 
+/** JPL's masses for these two are zero or an old upper bound, so none is shown. */
+const UNWEIGHED = new Set(['kerberos', 'styx'])
+
 const moons: Body[] = Object.entries(SATELLITES).map(([id, s]) => {
   const m = MOON_LOOKS[id]
   return {
     id, name: TITLE[id] ?? id[0].toUpperCase() + id.slice(1), kind: 'moon', parent: PARENT[String(s.naif)[0]],
-    motion: { kind: 'satellite' }, radii: radii(id, FALLBACK_RADIUS[id]), gm: ROTATION[id]?.gm,
+    motion: { kind: 'satellite' }, radii: radii(id, FALLBACK_RADIUS[id]), gm: UNWEIGHED.has(id) ? undefined : ROTATION[id]?.gm,
     spin: TUMBLING[id] ?? (ROTATION[id]?.pm ? { kind: 'iau' } : { kind: 'locked' }),
     look: m?.look ?? { color: '#9d978e', style: 'rock' },
     designation: s.iau ? `${PARENT[String(s.naif)[0]][0].toUpperCase()}${PARENT[String(s.naif)[0]].slice(1)} ${s.iau}` : undefined,
@@ -79,10 +82,10 @@ const moons: Body[] = Object.entries(SATELLITES).map(([id, s]) => {
 export const CORE_BODIES: Body[] = [
   { id: 'sun', name: 'Sun', kind: 'star', motion: { kind: 'origin' }, radii: radii('sun'), gm: ROTATION.sun.gm, spin: { kind: 'iau' }, look: { color: '#ffd9a0', style: 'sun', texture: 'sun' } },
   planet('mercury', 'Mercury', { color: '#a79c91', style: 'rock', texture: 'mercury', normal: 'mercury-normal', gain: 1.25 }),
-  planet('venus', 'Venus', { color: '#e8cf9a', style: 'gas', texture: 'venus', gain: 0.95, atmosphere: VENUS_AIR }),
+  planet('venus', 'Venus', { color: '#e8cf9a', style: 'gas', texture: 'venus', surface: 'venus-surface', gain: 0.95, atmosphere: VENUS_AIR }),
   planet('earth', 'Earth', { color: '#6f9fd8', style: 'rock', texture: 'earth', normal: 'earth-normal', normalStrength: 1.4, clouds: 'earth-clouds', night: 'earth-night', ocean: 'earth-ocean', gain: 1.35, atmosphere: EARTH_AIR }),
   { id: 'moon', name: 'Moon', kind: 'moon', parent: 'earth', motion: { kind: 'luna' }, radii: radii('moon'), gm: ROTATION.moon.gm, spin: { kind: 'iau' }, look: { color: '#c9c4bb', style: 'rock', texture: 'moon', normal: 'moon-normal', gain: 1.3 }, designation: 'Earth I', errorDeg: 0.1 / 60 },
-  planet('mars', 'Mars', { color: '#d2754a', style: 'rock', texture: 'mars', normal: 'mars-normal', gain: 1.15, atmosphere: MARS_AIR }),
+  planet('mars', 'Mars', { color: '#d2754a', style: 'rock', texture: 'mars', normal: 'mars-normal', gain: 1.15, dusty: true, atmosphere: MARS_AIR }),
   planet('jupiter', 'Jupiter', {
     color: '#d9b38c', style: 'gas', texture: 'jupiter', gain: 1.05, atmosphere: GAS_AIR([0.05, 0.045, 0.04]),
     ring: { inner: 92000, outer: 226000, boost: 1, bands: [

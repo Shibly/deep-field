@@ -19,6 +19,8 @@ export async function open(page: Page, info: TestInfo, extra = '') {
   const q = (info.project.metadata as { query: string }).query
   await page.goto('/' + (q ? q + (extra ? '&' + extra : '') : extra ? '?' + extra : ''))
   await page.waitForFunction(() => window.meridian?.sky != null, null, { timeout: 30_000 })
+  // The loading screen covers the scene, and takes its clicks, until the first maps are in.
+  await expect(page.locator('.loading')).toHaveCSS('opacity', '0', { timeout: 20_000 })
 }
 
 /** Mean brightness, 0 to 255, of a square around a point of the page. */

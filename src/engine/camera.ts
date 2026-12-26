@@ -13,6 +13,8 @@ export interface ViewPose {
   /** Distance from the target's centre in drawn radii. */
   distance: number
   fov: number
+  /** Turn with the body, so a place on its surface stays in view. Yaw and pitch are then longitude and latitude. */
+  locked?: boolean
 }
 
 const LIMIT_PITCH = 1.55
@@ -47,6 +49,9 @@ export class CameraRig {
   /** Ecliptic pole, or the target's own pole when the view is locked to it. */
   up: Vec3 = [0, 0, 1]
 
+  /** True while the view turns with the target. */
+  locked = false
+
   private yaw = 0.6
   private pitch = 0.35
   /** Natural log of the gap to the surface, in radii of the target. */
@@ -73,10 +78,12 @@ export class CameraRig {
   private targetPoint(s: BodyState): Vec3 { return s.drawn }
 
   private offset(s: BodyState, yaw: number, pitch: number, gap: number): Vec3 {
-    return scale(heading(yaw, pitch), s.radius * (1 + Math.exp(gap)))
+    let h = heading(yaw, pitch)
+    if (this.locked) { const o = s.orientation; h = add(add(scale(o.x, h[0]), scale(o.y, h[1])), scale(o.z, h[2])); this.up = o.z }
+    return scale(h, s.radius * (1 + Math.exp(gap)))
   }
 
-  pose(): ViewPose { return { target: this.target, yaw: this.goal.yaw, pitch: this.goal.pitch, distance: 1 + Math.exp(this.goal.gap), fov: this.goal.fov } }
+  pose(): ViewPose { return { target: this.target, yaw: this.goal.yaw, pitch: this.goal.pitch, distance: 1 + Math.exp(this.goal.gap), fov: this.goal.fov, locked: this.locked } }
 
   /** Moves to a body. Missing values keep a flattering default for that body. */
   flyTo(world: World, pose: Partial<ViewPose> & { target: string }, seconds = 2.6) {
@@ -84,6 +91,8 @@ export class CameraRig {
     const fromRel = sub(this.position, next.drawn)
     this.mode = 'orbit'
     this.target = pose.target
+    if (this.locked && !pose.locked) this.up = [0, 0, 1]
+    this.locked = pose.locked ?? false
     this.pan = [0, 0]; this.panGoal = [0, 0]
     const yaw = pose.yaw ?? this.goal.yaw
     this.goal = { yaw, pitch: Math.max(-LIMIT_PITCH, Math.min(LIMIT_PITCH, pose.pitch ?? 0.22)), gap: Math.log(Math.max(0.002, (pose.distance ?? 4.2) - 1)), fov: pose.fov ?? 45 }
@@ -125,6 +134,7 @@ export class CameraRig {
     if (this.mode === 'fly') return
     const s = world.get(this.target)
     this.flight = null
+    if (this.locked) { this.locked = false; this.up = [0, 0, 1] }
     this.flyOffset = sub(this.position, s.drawn)
     const dir = norm(scale(this.flyOffset, -1))
     this.goal.yaw = Math.atan2(dir[1], dir[0]); this.goal.pitch = Math.asin(Math.max(-1, Math.min(1, dir[2])))

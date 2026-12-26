@@ -26,6 +26,10 @@ export interface RingBand { inner: number; outer: number; opacity: number; color
 export interface Look {
   color: string
   texture?: string
+  /** Ground map shown when the atmosphere is taken away. */
+  surface?: string
+  /** Global dust storms can be raised here. */
+  dusty?: boolean
   normal?: string
   normalStrength?: number
   style: 'sun' | 'rock' | 'gas'
@@ -55,6 +59,8 @@ export interface Body {
   radii: [number, number, number]
   /** True when the radius is inferred from brightness instead of measured. */
   radiusEstimated?: boolean
+  /** No size is known at all; the drawn one is a stand-in. */
+  sizeUnknown?: boolean
   /** Gravitational parameter, km^3/s^2. */
   gm?: number
   spin: Spin
@@ -64,6 +70,8 @@ export interface Body {
   discovered?: { year: number | string; by?: string }
   /** Largest direction error against JPL Horizons over the tested range, degrees. */
   errorDeg?: number
+  /** One of the hundreds of little-known moons loaded only while their planet is in view. */
+  minor?: boolean
   /** Catalogue fields for small bodies. */
   small?: SmallBodyFacts
 }

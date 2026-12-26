@@ -10,7 +10,7 @@ export class Input {
   private readonly stop = new AbortController()
   private moved = 0
   private button = 0
-  private lastTap = { t: 0, x: 0, y: 0 }
+  private lastTap: { t: number; x: number; y: number; id: string | null } = { t: 0, x: 0, y: 0, id: null }
   private spin = { x: 0, y: 0 }
   private readonly engine: Engine
   private readonly el: HTMLElement
@@ -89,8 +89,10 @@ export class Input {
     const id = this.engine.pick(p.x, p.y, e.pointerType === 'touch')
     const now = performance.now()
     const twice = now - this.lastTap.t < 340 && Math.hypot(p.x - this.lastTap.x, p.y - this.lastTap.y) < 24
-    this.lastTap = { t: twice ? 0 : now, ...p }
-    if (twice) { const go = id ?? useStore.getState().selected; if (go) { this.engine.select(go); this.engine.focus(go) } } else this.engine.select(id)
+    // The first tap may open a panel and shift the picture, so the second one means the same target.
+    const first = this.lastTap.id
+    this.lastTap = { t: twice ? 0 : now, ...p, id }
+    if (twice) { const go = first ?? id; if (go) this.engine.goTo(go) } else this.engine.select(id)
   }
 
   private keyDown(e: KeyboardEvent) {
@@ -102,13 +104,14 @@ export class Input {
     const onButton = from?.closest('button, a, [role="tab"]')
     if (e.code === 'Space' && !onButton) { e.preventDefault(); useStore.setState({ playing: !s.playing }) }
     else if (e.key === 'Home' || e.key === '0') engine.overview()
+    else if (e.key === '/' ) { e.preventDefault(); useStore.setState({ dialog: 'search' }) }
     else if (e.key === 'f' && !e.repeat) engine.setFlying(!s.flying)
     else if (e.key === 'h' && !e.repeat) useStore.setState({ immersive: !s.immersive })
     else if (e.key === 'Escape') {
       if (s.immersive) useStore.setState({ immersive: false })
       else if (s.flying) engine.setFlying(false)
       else engine.select(null)
-    } else if (e.key === 'Enter' && !onButton && s.selected) engine.focus(s.selected)
+    } else if (e.key === 'Enter' && !onButton && s.selected) engine.goTo(s.selected)
     if (e.code.startsWith('Arrow') && !onButton) e.preventDefault()
   }
 

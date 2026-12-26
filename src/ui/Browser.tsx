@@ -21,7 +21,7 @@ function Row({ item, depth = 0 }: { item: Item; depth?: number }) {
   const [open, setOpen] = useState(false)
   const shown = open || inside
   return (
-    <li role="none">
+    <li>
       <div className="tree-row" data-selected={selected} style={{ paddingLeft: 10 + depth * 18 }}>
         <button type="button" className="tree-name" aria-current={selected} onClick={() => go(item.id)} title={item.name}>
           <i style={{ background: item.color ?? '#a29f97' }} aria-hidden />
@@ -39,18 +39,20 @@ function Row({ item, depth = 0 }: { item: Item; depth?: number }) {
   )
 }
 
-const ROW = 30
+/** Height of a row in styles.css, which is taller under a thumb. */
+const rowHeight = () => (matchMedia(PHONE).matches ? 44 : 30)
 /** Renders only the rows in view once a list is long, so thousands of entries scroll freely. */
 function LongList({ items, depth = 0 }: { items: Item[]; depth?: number }) {
   const [top, setTop] = useState(0)
   const box = useRef<HTMLUListElement>(null)
   if (items.length <= 60) return <ul>{items.map((i) => <Row key={i.id} item={i} depth={depth} />)}</ul>
+  const ROW = rowHeight()
   const height = 330, first = Math.max(0, Math.floor(top / ROW) - 6), last = Math.min(items.length, first + Math.ceil(height / ROW) + 12)
   return (
     <ul ref={box} className="long" style={{ height }} tabIndex={-1} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
-      <li role="none" style={{ height: first * ROW }} />
+      <li aria-hidden style={{ height: first * ROW }} />
       {items.slice(first, last).map((i) => <Row key={i.id} item={i} depth={depth} />)}
-      <li role="none" style={{ height: (items.length - last) * ROW }} />
+      <li aria-hidden style={{ height: (items.length - last) * ROW }} />
     </ul>
   )
 }

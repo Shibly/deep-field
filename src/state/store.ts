@@ -122,7 +122,7 @@ export interface AppState {
   rightOpen: boolean
   leftWidth: number
   rightWidth: number
-  dialog: 'search' | 'settings' | 'compare' | 'model' | null
+  dialog: 'search' | 'settings' | 'compare' | 'model' | 'sources' | null
   leftTab: LeftTab
   /** Event on show, with its caption and lines of sight. */
   event: SkyEvent | null

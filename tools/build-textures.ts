@@ -5,6 +5,8 @@
  * 0 in the middle and north up. Areas no spacecraft imaged are filled with the mean mapped tone and
  * their share of the globe is written to src/data/generated/textures.json, so the app can say so.
  *
+ * The Milky Way and Saturn's rings are made by tools/build-sky.ts.
+ *
  * Usage: node tools/build-textures.ts <raw dir> <ktx binary> <ktx lib dir> [job ...]
  * Needs ffmpeg and cwebp on the PATH.
  */
@@ -51,7 +53,6 @@ const JOBS: Record<string, Job> = {
   saturn: { src: 'sss/8k_saturn.jpg' },
   uranus: { src: 'sss/2k_uranus.jpg', max: 2048 },
   neptune: { src: 'sss/2k_neptune.jpg', max: 2048 },
-  'milky-way': { src: 'sss/8k_stars_milky_way.jpg' },
   io: { src: 'usgs/Io_GalileoSSI-Voyager_Global_Mosaic_ClrMerge_1km.tif', gap: 1 },
   europa: mono('usgs/Europa_Voyager_GalileoSSI_global_mosaic_500m.tif', 180, [1, 0.93, 0.81]),
   ganymede: { src: 'usgs/Ganymede_Voyager_GalileoSSI_Global_ClrMosaic_1435m.tif', center: 180, gap: 1 },

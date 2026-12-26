@@ -109,12 +109,16 @@ export const Links = ({ items }: { items: { id: string; name: string; note?: str
 )
 
 /** What the drawn surface leaves out, worked out from the map itself. */
+/** Maps by Solar System Scope, whose makers retouch colour and fill gaps by hand. */
+const RETOUCHED = ['mercury', 'venus', 'earth', 'moon', 'mars']
+
 function mapNote(b: Body): string | null {
   if (b.kind === 'probe') return 'Shown as a marker. The craft itself would be far too small to see.'
   if (b.look.style === 'sun') return null
   const m = b.look.texture ? MAPS[b.look.texture] : undefined
-  if (!m) return b.look.normal ? null : 'No detailed map exists or is bundled, so the surface is drawn plain.'
-  const parts = [m.unmapped && m.unmapped > 0.05 ? `Spacecraft have mapped about ${Math.round((1 - m.unmapped) * 100)} percent of it. The rest is left plain.` : '', m.mono ? 'The map is black and white, tinted to its average colour.' : '']
+  if (!m) return b.look.normal ? 'The relief is measured. No colour map is bundled, so the ground is one plain colour.' : 'No detailed map exists or is bundled, so the surface is drawn plain.'
+  const parts = [m.unmapped && m.unmapped > 0.05 ? `Spacecraft have mapped about ${Math.round((1 - m.unmapped) * 100)} percent of it. The rest is left plain.` : '', m.mono ? 'The map is black and white, tinted to its average colour.' : '',
+    RETOUCHED.includes(b.id) ? 'The map’s colours are tuned for looks, and its makers filled small gaps with invented terrain.' : b.look.style === 'gas' ? 'The clouds are a snapshot and do not change with the date.' : '']
   return parts.join(' ').trim() || null
 }
 

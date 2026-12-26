@@ -102,6 +102,10 @@ export function smallDiameter(r: SmallRow): { km: number; estimated: boolean } {
   return { km: (1329 / Math.sqrt(p)) * 10 ** (-0.2 * r.H), estimated: true }
 }
 
+/**
+ * Arrokoth's reddening is measured (Grundy et al. 2020). The others are rounded values for objects
+ * known to be about as red (Quaoar) or among the reddest there are (Sedna, Gonggong).
+ */
 const LOOKS: Record<string, Partial<Look>> = {
   ceres: { normal: 'ceres-normal', color: '#8f8b86', gain: 0.62 }, vesta: { texture: 'vesta', color: '#b9b0a4', gain: 1 }, eris: { color: '#dcd9d4', gain: 1.5 }, haumea: { color: '#d8d8da', gain: 1.4 }, makemake: { color: '#d6a98c', gain: 1.4 },
   sedna: { color: '#b8654a', redness: 0.4 }, gonggong: { color: '#a65f4c', redness: 0.4 }, quaoar: { color: '#a08478', redness: 0.28 }, arrokoth: { color: '#a5583f', redness: 0.27 },

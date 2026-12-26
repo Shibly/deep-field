@@ -22,7 +22,7 @@ function FromSun() {
 export function ViewControls() {
   const { flying, scale, immersive, settings, setSetting, set, mode } = usePick('flying', 'scale', 'immersive', 'settings', 'setSetting', 'set', 'mode')
   return (
-    <div className="view-controls">
+    <section className="view-controls" aria-label="View controls">
  {mode === 'sky' && <><Compass /><PlaceButton /></>}
       {mode === 'deep' && <FromSun />}
       {mode === 'solar' && <Popover label="Scale" align="end" className="w-80" button={(p) => <button type="button" className="scale-button" {...p} title="Change the scale"><Globe2 size={16} strokeWidth={1.6} aria-hidden />{SCALE_TEXT[scale].short}</button>}>
@@ -46,6 +46,6 @@ export function ViewControls() {
         <SavedViews />
         <IconButton icon={Maximize2} label="Hide the interface (H)" active={immersive} onClick={() => set({ immersive: true })} />
       </div>
-    </div>
+    </section>
   )
 }

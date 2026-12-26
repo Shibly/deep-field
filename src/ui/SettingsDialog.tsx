@@ -29,7 +29,10 @@ export function SettingsDialog() {
         <div className="layer-groups">
           {LAYERS.map((g) => <fieldset key={g.title}><legend>{g.title}</legend>{g.items.map(([k, l]) => <Switch key={k} label={l} checked={settings[k]} onChange={(v) => setSetting(k, v)} />)}</fieldset>)}
         </div>
-        <button type="button" className="button" onClick={() => set({ settings: DEFAULT_SETTINGS, quality: 'auto' })}>Restore defaults</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="button" onClick={() => set({ settings: DEFAULT_SETTINGS, quality: 'auto' })}>Restore defaults</button>
+          <button type="button" className="button" onClick={() => set({ dialog: 'sources' })}>Sources and accuracy</button>
+        </div>
       </div>
     </Modal>
   )

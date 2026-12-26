@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CalendarDays, ChevronDown, Orbit, PanelLeft, PanelRight, Route, Ruler, Scale, Search, Settings } from 'lucide-react'
+import { BookOpen, CalendarDays, ChevronDown, Compass, Orbit, PanelLeft, PanelRight, Route, Ruler, Scale, Search, Settings } from 'lucide-react'
 import { type LeftTab, type Mode, usePick, useStore } from '../state/store.ts'
 import { engine } from './engineRef.ts'
 import { IconButton, PHONE, Popover, useMedia } from './parts.tsx'
@@ -23,9 +23,10 @@ function Explore({ phone }: { phone: boolean }) {
     { icon: Scale, name: 'Compare worlds', run: () => set({ dialog: 'compare' }) },
     { icon: Orbit, name: 'Build a scale model', run: () => set({ dialog: 'model' }) },
     { icon: Ruler, name: 'Measure a distance', run: () => { if (useStore.getState().mode !== 'solar') void engine()?.travel('solar').then(() => measure()); else measure() } },
+    { icon: BookOpen, name: 'Sources and accuracy', run: () => set({ dialog: 'sources' }) },
   ]
   return (
-    <Popover label="Explore" align="start" drop="down" className="w-72" button={(p) => <button type="button" className="nav-button" {...p}>Explore<ChevronDown size={15} strokeWidth={1.8} aria-hidden /></button>}>
+    <Popover label="Explore" align="start" drop="down" className="w-72" button={(p) => <button type="button" className="nav-button" {...p} aria-label="Explore">{phone ? <Compass size={19} strokeWidth={1.6} aria-hidden /> : <>Explore<ChevronDown size={15} strokeWidth={1.8} aria-hidden /></>}</button>}>
       {(close) => <ul className="menu">{items.map((i) => <li key={i.name}><button type="button" onClick={() => { close(); i.run() }}><i.icon size={17} strokeWidth={1.6} aria-hidden />{i.name}</button></li>)}</ul>}
     </Popover>
   )
@@ -51,11 +52,11 @@ export function TopBar() {
   return (
     <header className="topbar">
       <IconButton icon={PanelLeft} label={leftOpen ? 'Hide objects' : 'Show objects'} active={leftOpen} onClick={() => set({ leftOpen: !leftOpen, ...(phone && { rightOpen: false }) })} />
-      <button type="button" className="brand" onClick={() => engine()?.overview()} title="Whole Solar System (Home)"><Logo /><span>Meridian</span></button>
+      {!(phone && selected) && <button type="button" className="brand" onClick={() => engine()?.overview()} title="Whole Solar System (Home)"><Logo /><span>Meridian</span></button>}
       <Modes phone={phone} />
       <Explore phone={phone} />
       <div className="flex-1" />
-      <button type="button" className="search-button" onClick={() => set({ dialog: 'search' })}><Search size={16} strokeWidth={1.7} aria-hidden /><span>Search</span><kbd>/</kbd></button>
+      <button type="button" className="search-button" aria-label="Search" aria-keyshortcuts="/" onClick={() => set({ dialog: 'search' })}><Search size={16} strokeWidth={1.7} aria-hidden /><span>Search</span><kbd>/</kbd></button>
       <IconButton icon={Settings} label="Settings" onClick={() => set({ dialog: 'settings' })} />
       {selected && <IconButton icon={PanelRight} label={rightOpen ? 'Hide details' : 'Show details'} active={rightOpen} onClick={() => set({ rightOpen: !rightOpen, ...(phone && { leftOpen: false }) })} />}
     </header>

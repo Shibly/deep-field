@@ -129,7 +129,7 @@ export function TimeBar() {
   const oldMoons = nowMs < MOONS_TESTED[0] || nowMs > MOONS_TESTED[1]
   const note = tour && matchMedia(PHONE).matches ? null : outside ? 'Beyond the years checked against JPL, positions are extrapolated' : fast ? 'Quick spins and moons are held still at this speed' : oldMoons ? 'Moon positions are approximate before 1950 and after 2050' : null
   return (
-    <div className="timebar">
+    <section className="timebar" aria-label="Time">
       <TimeRuler />
       <div className="time-controls">
         <div className="flex items-center">
@@ -149,6 +149,6 @@ export function TimeBar() {
         <Popover label="Speed of time" className="w-80" button={(p) => <button type="button" className="rate" {...p} title="Choose a speed">{playing ? rateText(rate) : 'Paused'}</button>}>{(close) => <RateMenu close={close} />}</Popover>
       </div>
       {note && <p className="time-note" role="status">{note}</p>}
-    </div>
+    </section>
   )
 }

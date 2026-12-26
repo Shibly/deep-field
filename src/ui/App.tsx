@@ -13,6 +13,7 @@ import { PHONE, Resizer, useMedia } from './parts.tsx'
 import { SearchDialog } from './SearchDialog.tsx'
 import { DeepBrowser, SkyBrowser } from './SkyBrowser.tsx'
 import { SkyNotice } from './SkyNotice.tsx'
+import { SourcesDialog } from './SourcesDialog.tsx'
 import { SettingsDialog } from './SettingsDialog.tsx'
 import { ModelDialog } from './ModelDialog.tsx'
 import { TourCard, ToursPanel } from './Tours.tsx'
@@ -73,7 +74,13 @@ export function App() {
         <>
           <TopBar />
           {left && <aside className="panel panel-left" aria-label={tab === 'events' ? 'Events' : tab === 'tours' ? 'Tours' : LISTS[mode]} style={{ width: phone ? undefined : leftWidth }}>
-            <div className="tabs" role="tablist">{tabs.map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => set({ leftTab: id })}>{name}</button>)}</div>
+            <div className="tabs" role="tablist" aria-label="Lists" onKeyDown={(e) => {
+              const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
+              if (!step) return
+              e.preventDefault(); e.stopPropagation()
+              const i = (tabs.findIndex(([id]) => id === tab) + step + tabs.length) % tabs.length
+              set({ leftTab: tabs[i][0] }); (e.currentTarget.children[i] as HTMLElement).focus()
+            }}>{tabs.map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => set({ leftTab: id })}>{name}</button>)}</div>
             {tab === 'events' ? <EventsPanel /> : tab === 'tours' ? <ToursPanel /> : mode === 'sky' ? <SkyBrowser /> : mode === 'deep' ? <DeepBrowser /> : <Browser />}
             {!phone && <Resizer side="left" width={leftWidth} min={220} max={420} onChange={(leftWidth) => set({ leftWidth })} />}</aside>}
           {right && <aside className="panel panel-right" aria-label="Details" style={{ width: phone ? undefined : rightWidth }}><InfoPanel />{!phone && <Resizer side="right" width={rightWidth} min={300} max={560} onChange={(rightWidth) => set({ rightWidth })} />}</aside>}
@@ -88,6 +95,7 @@ export function App() {
       {dialog === 'settings' && <SettingsDialog />}
       {dialog === 'compare' && <CompareDialog />}
       {dialog === 'model' && <ModelDialog />}
+      {dialog === 'sources' && <SourcesDialog />}
     </div>
   )
 }

@@ -48,3 +48,55 @@ test('maps of worlds left behind are let go, and come back', async ({ page }, in
   const at = await spot(page, 'mars')
   await expect.poll(() => brightness(page, at.x - 20, at.y), { timeout: 15_000 }).toBeGreaterThan(30)
 })
+
+test('a phone keeps every top button in reach once something is selected', async ({ page }, info) => {
+  await page.setViewportSize({ width: 360, height: 740 })
+  await open(page, info)
+  await page.evaluate(() => window.meridian.goTo('saturn', 0))
+  await store(page, { rightOpen: true, selected: 'saturn' })
+  for (const name of ['Explore', 'Search', 'Settings', 'Hide details']) {
+    const box = (await page.getByRole('button', { name, exact: true }).boundingBox())!
+    expect(box.x + box.width, name).toBeLessThanOrEqual(360)
+    expect(Math.min(box.width, box.height), name).toBeGreaterThanOrEqual(44)
+  }
+  await page.getByRole('button', { name: 'Hide details' }).click()
+  await page.getByRole('button', { name: 'Show details' }).click()
+  await expect(page.getByRole('heading', { name: 'Saturn', exact: true })).toBeVisible()
+})
+
+test('lists switch with the arrow keys', async ({ page }, info) => {
+  await open(page, info)
+  await page.getByRole('tab', { name: 'Objects' }).focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.getByRole('tab', { name: 'Events' })).toBeFocused()
+  await expect(page.getByRole('tab', { name: 'Events' })).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+  await expect(page.getByRole('tab', { name: 'Tours' })).toBeFocused()
+})
+
+test('sources are credited in the app, and links open elsewhere', async ({ page }, info) => {
+  await open(page, info)
+  await page.getByRole('button', { name: 'Explore' }).click()
+  await page.getByRole('button', { name: 'Sources and accuracy' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Sources and accuracy' })
+  for (const name of ['Solar System Scope', 'HYG Database', 'OpenNGC']) await expect(dialog.getByRole('link', { name })).toHaveAttribute('target', '_blank')
+  await expect(dialog.getByRole('row', { name: /^Pluto/ })).toContainText('36')
+  expect((await dialog.boundingBox())!.width).toBeLessThan(700)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+})
+
+test('names and orbits of small bodies can be shown before any is visited', async ({ page }, info) => {
+  await open(page, info)
+  const known = () => page.evaluate(() => { const w = window.meridian!.world.states; return ['halley', 'vesta', 'voyager-1'].map((id) => w.has(id)) })
+  const flip = (name: 'smallOrbits' | 'smallNames', on: boolean) => page.evaluate(([n, v]) => (window as any).meridianStore.getState().setSetting(n, v), [name, on] as const)
+  expect(await known()).toEqual([false, false, false])
+  await flip('smallOrbits', true)
+  expect(await known()).toEqual([true, true, false])
+  await flip('smallNames', true)
+  expect(await known()).toEqual([true, true, true])
+  await flip('smallNames', false)
+  await flip('smallOrbits', false)
+  expect(await known()).toEqual([false, false, false])
+})

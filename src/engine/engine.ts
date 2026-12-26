@@ -95,6 +95,7 @@ export class Engine {
   /** Planet whose little-known moons are loaded. */
   private minorsOf: string | null = null
   /** Bodies added because someone asked for them, oldest first. */
+  private notable = new Set<string>()
   private guests: string[] = []
   private lastMs = 0
   private readonly guides = new Guides()
@@ -199,7 +200,33 @@ export class Engine {
       this.scene.add(this.cloud.points.mesh)
       for (const s of this.world.list) this.cloud.hide(s.body.id, true)
     }
+    this.updateNotable(useStore.getState())
     useStore.setState({ catalogueReady: true })
+  }
+
+  /** The best known asteroids, comets and spacecraft join the scene while their names or paths are switched on. */
+  private updateNotable(s: AppState) {
+    const c = this.catalogue
+    if (!c) return
+    const want = new Set<string>([
+      ...(s.settings.smallOrbits || s.settings.smallNames ? Object.keys(c.tables).filter((id) => c.smallById.has(id)) : []),
+      ...(s.settings.smallNames ? Object.keys(c.probes) : []),
+    ])
+    for (const id of want) {
+      if (this.notable.has(id) || (this.world.states.has(id) && !this.guests.includes(id))) continue
+      const row = c.smallById.get(id)
+      if (!this.world.states.has(id)) this.world.add(row ? smallBody(row, c.tables[id]) : probeBody(id, c.probes[id]))
+      if (row) this.cloud?.hide(id, true)
+      this.guests = this.guests.filter((g) => g !== id)
+      this.notable.add(id)
+      this.place(id)
+    }
+    for (const id of [...this.notable]) {
+      if (want.has(id)) continue
+      this.notable.delete(id)
+      if (id === s.selected || id === this.rig.target || id === s.measure?.a || id === s.measure?.b) this.guests.push(id)
+      else this.retire(id)
+    }
   }
 
   /** Brings any catalogued object into the scene. False when nothing has that id. */
@@ -266,6 +293,7 @@ export class Engine {
   }
 
   private onState(s: AppState, p: AppState) {
+    if (s.settings !== p.settings) this.updateNotable(s)
     if (s.scale !== p.scale && this.mode === 'solar') this.setScale(s.scale)
     if (s.place !== p.place && this.planetarium && this.mode === 'sky') this.standAt(s.place)
     if (s.quality !== p.quality) this.setQuality(s.quality === 'auto' ? guessTier(s.renderer === 'WebGPU') : s.quality)

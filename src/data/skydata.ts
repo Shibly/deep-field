@@ -17,6 +17,8 @@ export interface DeepSky {
   /** Apparent size in arcminutes and position angle of the long axis, north through east. */
   major: number | null; minor: number | null; pa: number
   con: string; name: string; aliases: string[]; hubble: string | null; redshift: number | null; distPc: number | null; distFrom: 'published' | 'redshift' | null
+  /** Direction in J2000 ecliptic axes, and the magnitude to rank it by, guessed where none is listed. */
+  dir: Vec3; rank: number
 }
 export interface Constellation { id: string; name: string; en: string; gen: string; rank: number; at: [number, number]; lines: [number, number][][] }
 
@@ -32,7 +34,7 @@ export interface SkyData {
 const KIND: Record<string, DeepKind> = { G: 'galaxy', GPair: 'galaxy', GTrpl: 'group', GGroup: 'group', OCl: 'open', '*Ass': 'open', GCl: 'globular', PN: 'planetary', SNR: 'remnant' }
 const tidy = (s: string) => s.replace(/^the /, '').replace(/\bNeb\b/, 'Nebula').replace(/^(.)/, (c) => c.toUpperCase())
 /** Names the catalogue abbreviates or files under something less familiar. */
-const RENAME: Record<string, string> = { 'NGC 104': '47 Tucanae', 'NGC 1976': 'Orion Nebula', 'IC 434': 'Horsehead region', 'NGC 2070': 'Tarantula Nebula', C014: 'Double Cluster', 'NGC 3372': 'Carina Nebula', 'NGC 2237': 'Rosette Nebula', 'NGC 6205': 'Hercules Cluster', 'NGC 598': 'Triangulum Galaxy', 'NGC 5457': 'Pinwheel Galaxy', 'NGC 6611': 'Eagle Nebula', 'NGC 6523': 'Lagoon Nebula', 'NGC 4486': 'Virgo A', 'NGC 5139': 'Omega Centauri', 'NGC 5866': 'Spindle Galaxy', 'IC 4604': 'Rho Ophiuchi Nebula', 'NGC 6960': 'Western Veil Nebula', 'NGC 6992': 'Eastern Veil Nebula', B033: 'Horsehead Nebula' }
+const RENAME: Record<string, string> = { 'NGC 6705': 'Wild Duck Cluster', 'NGC 104': '47 Tucanae', 'NGC 1976': 'Orion Nebula', 'IC 434': 'Horsehead region', 'NGC 2070': 'Tarantula Nebula', C014: 'Double Cluster', 'NGC 3372': 'Carina Nebula', 'NGC 2237': 'Rosette Nebula', 'NGC 6205': 'Hercules Cluster', 'NGC 598': 'Triangulum Galaxy', 'NGC 5457': 'Pinwheel Galaxy', 'NGC 6611': 'Eagle Nebula', 'NGC 6523': 'Lagoon Nebula', 'NGC 4486': 'Virgo A', 'NGC 5139': 'Omega Centauri', 'NGC 5866': 'Spindle Galaxy', 'IC 4604': 'Rho Ophiuchi Nebula', 'NGC 6960': 'Western Veil Nebula', 'NGC 6992': 'Eastern Veil Nebula', B033: 'Horsehead Nebula' }
 
 const GREEK: Record<string, string> = { Alp: 'Alpha', Bet: 'Beta', Gam: 'Gamma', Del: 'Delta', Eps: 'Epsilon', Zet: 'Zeta', Eta: 'Eta', The: 'Theta', Iot: 'Iota', Kap: 'Kappa', Lam: 'Lambda', Mu: 'Mu', Nu: 'Nu', Xi: 'Xi', Omi: 'Omicron', Pi: 'Pi', Rho: 'Rho', Sig: 'Sigma', Tau: 'Tau', Ups: 'Upsilon', Phi: 'Phi', Chi: 'Chi', Psi: 'Psi', Ome: 'Omega' }
 
@@ -41,26 +43,46 @@ export const GALAXY_ID = 'dso:galaxy'
 
 let data: SkyData | null = null
 let loading: Promise<SkyData> | null = null
+let all: Promise<SkyData> | null = null
+const listeners = new Set<() => void>()
+/** Runs when the catalogue grows. Returns a way to stop. */
+export function onSkyData(run: () => void) { listeners.add(run); return () => { listeners.delete(run) } }
 
 export const skyData = () => data
 
 export function loadSkyData(): Promise<SkyData> {
   return (loading ??= (async () => {
     const [s, d, c] = await Promise.all([dataFile<{ rows: Row[] }>('stars.json'), dataFile<{ rows: Row[] }>('dso.json'), dataFile<{ items: Constellation[] }>('constellations.json')])
-    return (data = parseSky(s.rows, d.rows, c.items))
+    data = parseSky(s.rows, d.rows, c.items)
+    for (const run of listeners) run()
+    return data
   })().catch((e: unknown) => { loading = null; throw e }))
 }
 
+/** Adds the eleven thousand fainter nebulae, clusters and galaxies. Without them the sky still works, so a failed download is not an error. */
+export function loadWholeSky(): Promise<SkyData> {
+  return (all ??= Promise.all([loadSkyData(), dataFile<{ rows: Row[] }>('dso-more.json')]).then(([sky, more]) => {
+    const deep = byRank([...sky.deep, ...more.rows.map(deepOf)])
+    data = { ...sky, deep, deepById: new Map(deep.map((x) => [x.id, x])) }
+    for (const run of listeners) run()
+    return data
+  }, () => { all = null; return loadSkyData() }))
+}
+
+const byRank = (xs: DeepSky[]) => xs.sort((a, b) => a.rank - b.rank)
 type Row = (number | string | null)[]
+function deepOf(r: Row): DeepSky {
+  const code = r[0] as string, aliases = String(r[10] ?? '').split(',').map((x) => tidy(x.trim())).filter(Boolean), mag = r[5] as number | null, known = !!r[1] || aliases.length > 0
+  return { id: `dso:${code}`, code, messier: r[1] as number | null, kind: KIND[r[2] as string] ?? 'nebula', type: r[2] as string, ra: r[3] as number, dec: r[4] as number, mag, major: r[6] as number | null, minor: (r[7] ?? r[6]) as number | null, pa: (r[8] as number) ?? 0, con: String(r[9]).replace(/^Se[12]$/, 'Ser'), name: RENAME[code] ?? aliases[0] ?? '', aliases, hubble: r[11] as string | null, redshift: r[12] as number | null, distPc: r[13] as number | null, distFrom: r[14] as DeepSky['distFrom'],
+    dir: skyDirection(r[3] as number, r[4] as number), rank: mag ?? (known ? 9 : 13) }
+}
+
 export function parseSky(starRows: Row[], deepRows: Row[], constellations: Constellation[]): SkyData {
   // Close pairs share one Hipparcos number, so the fainter of them gets a letter.
   const used = new Map<unknown, number>()
   const idOf = (hip: unknown, i: number) => { if (!hip) return `star:n${i}`; const k = used.get(hip) ?? 0; used.set(hip, k + 1); return `star:${hip}${k ? String.fromCharCode(97 + k) : ''}` }
   const stars = starRows.map((r, i) => ({ id: idOf(r[7], i), ra: r[0], dec: r[1], mag: r[2], bv: r[3] ?? 0.6, distPc: r[4] && Number(r[4]) < 1e5 ? r[4] : null, pmRa: r[5], pmDec: r[6], hip: r[7], name: r[8], bayer: r[9], flam: r[10], con: r[11], spect: r[12] }) as Star)
-  const deep = deepRows.filter((r) => !['Other', '**'].includes(r[2] as string)).map((r): DeepSky => {
-    const code = r[0] as string, aliases = String(r[10] ?? '').split(',').map((x) => tidy(x.trim())).filter(Boolean)
-    return { id: `dso:${code}`, code, messier: r[1] as number | null, kind: KIND[r[2] as string] ?? 'nebula', type: r[2] as string, ra: r[3] as number, dec: r[4] as number, mag: r[5] as number | null, major: r[6] as number | null, minor: (r[7] ?? r[6]) as number | null, pa: (r[8] as number) ?? 0, con: String(r[9]).replace(/^Se[12]$/, 'Ser'), name: RENAME[code] ?? aliases[0] ?? '', aliases, hubble: r[11] as string | null, redshift: r[12] as number | null, distPc: r[13] as number | null, distFrom: r[14] as DeepSky['distFrom'] }
-  })
+  const deep = byRank(deepRows.filter((r) => !['Other', '**'].includes(r[2] as string)).map(deepOf))
   const cons = [...new Map(constellations.map((c) => [c.id, c])).values()]
   return { stars, deep, constellations: cons, star: new Map(stars.map((x) => [x.id, x])), deepById: new Map(deep.map((x) => [x.id, x])), con: new Map(cons.map((x) => [x.id, x])) }
 }

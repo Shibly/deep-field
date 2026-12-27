@@ -4,12 +4,12 @@ import { localTime, sight, sightFixed, timeBasis } from '../data/describeSky.ts'
 import { plain } from '../data/search.ts'
 import { GALAXY_ID } from '../data/skydata.ts'
 import { LY } from '../data/describeSky.ts'
-import { deepName, starName } from '../data/skydata.ts'
+import { type DeepSky, deepName, starName } from '../data/skydata.ts'
 import { compass, nextDark, riseSet } from '../ephemeris/observe.ts'
 import { type Place, useStore } from '../state/store.ts'
 import { Group, type Item } from './Browser.tsx'
 import { engine } from './engineRef.ts'
-import { useSky } from './useCatalogue.ts'
+import { usePhotos, useSky } from './useCatalogue.ts'
 
 /** Simulated time, refreshed at most once a second and only when it has moved enough to matter. */
 export function useSlowMs(stepMs = 60_000): number {
@@ -21,6 +21,16 @@ export function useSlowMs(stepMs = 60_000): number {
   return ms
 }
 
+const TINT = { galaxy: '#cfcbe8', group: '#cfcbe8', nebula: '#e58a92', planetary: '#e58a92', remnant: '#e58a92', open: '#9cc7da', globular: '#9cc7da' }
+/** Deep-sky objects in the three kinds people look for. */
+const SORTS = [
+  { title: 'Nebulae', of: (d: DeepSky) => d.kind === 'nebula' || d.kind === 'planetary' || d.kind === 'remnant' },
+  { title: 'Galaxies', of: (d: DeepSky) => d.kind === 'galaxy' || d.kind === 'group' },
+  { title: 'Star clusters', of: (d: DeepSky) => d.kind === 'open' || d.kind === 'globular' },
+]
+const isKnown = (d: DeepSky) => !!(d.name || d.messier)
+/** The ones people have heard of, then all the others, each from bright to faint as the catalogue is. */
+const knownFirst = (xs: DeepSky[]) => [...xs.filter(isKnown), ...xs.filter((d) => !isKnown(d))]
 const PLANETS = ['sun', 'moon', 'mercury', 'venus', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune']
 const at = (alt: number, az: number) => `${Math.round(alt)}° ${compass(az)}`
 
@@ -44,7 +54,7 @@ function SunTimes({ ms, place }: { ms: number; place: Place }) {
 export function SkyBrowser() {
   const ms = useSlowMs()
   const place = useStore((s) => s.place)
-  const sky = useSky()
+  const sky = useSky(), photos = usePhotos()
   const [filter, setFilter] = useState('')
   const [up, setUp] = useState(true)
   const w = engine()?.world
@@ -60,12 +70,12 @@ export function SkyBrowser() {
     return {
       cons: list(sky.constellations.map((c) => ({ ...c, ra: c.at[0], dec: c.at[1] })).sort((a, b) => a.name.localeCompare(b.name)), (c) => ({ id: `con:${c.id}`, name: c.name, color: '#5f8798' })),
       stars: list(sky.stars.filter((s) => s.name).slice(0, 120), (s) => ({ id: s.id, name: starName(s, sky.con), color: s.bv > 1.1 ? '#ffb27a' : s.bv > 0.45 ? '#ffe6b8' : '#cfe0ff' })),
-      deep: list(sky.deep.filter((d) => d.messier || (d.name && (d.mag ?? 99) < 7)).sort((a, b) => (a.mag ?? 99) - (b.mag ?? 99)), (d) => ({ id: d.id, name: d.name && d.messier ? `${d.name}, M${d.messier}` : deepName(d), color: d.kind === 'galaxy' ? '#cfcbe8' : d.kind === 'nebula' ? '#e58a92' : '#9cc7da' })),
+      deep: SORTS.map(({ title, of }) => ({ title, items: list(knownFirst(sky.deep.filter(of)), (d) => ({ id: d.id, name: d.name && d.messier ? `${d.name}, M${d.messier}` : deepName(d), color: TINT[d.kind], cell: photos?.[d.code]?.cell })) })),
     }
-  }, [sky, w, slow, place])
+  }, [sky, photos, w, slow, place])
   const q = plain(filter.trim())
   const keep = (xs: (Item & { alt: number })[]) => xs.filter((x) => (q ? plain(x.name).includes(q) : !up || x.alt > 0))
-  const groups = [{ title: 'Sun, Moon and planets', items: q ? keep(planets) : planets, open: true }, ...(rest ? [{ title: 'Bright stars', items: keep(rest.stars), open: true }, { title: 'Constellations', items: keep(rest.cons) }, { title: 'Nebulae, clusters and galaxies', items: keep(rest.deep) }] : [])]
+  const groups = [{ title: 'Sun, Moon and planets', items: q ? keep(planets) : planets, open: true }, ...(rest ? [...rest.deep.map((g, i) => ({ title: g.title, items: keep(g.items), open: i < 2 })), { title: 'Bright stars', items: keep(rest.stars) }, { title: 'Constellations', items: keep(rest.cons) }] : [])]
   return (
     <div className="browser">
       <SunTimes ms={ms} place={place} />
@@ -83,23 +93,25 @@ export function SkyBrowser() {
 
 /** Destinations beyond the Solar System, nearest first. */
 export function DeepBrowser() {
-  const sky = useSky()
+  const sky = useSky(), photos = usePhotos()
   const [filter, setFilter] = useState('')
   const groups = useMemo(() => {
     if (!sky) return []
-    const ly = (pc: number) => (pc * LY >= 1e6 ? `${(pc * LY / 1e6).toFixed(1)} million ly` : `${Math.round(pc * LY).toLocaleString('en')} ly`)
+    const ly = (pc: number) => (pc * LY >= 1e6 ? `${(pc * LY / 1e6).toFixed(1)} million ly` : `${Number((pc * LY).toPrecision(3)).toLocaleString('en')} ly`)
     const byDistance = <T extends { distPc: number | null }>(xs: T[]) => xs.filter((x) => x.distPc).sort((a, b) => a.distPc! - b.distPc!)
-    const deep = (xs: typeof sky.deep) => byDistance(xs).map((d): Item => ({ id: d.id, name: deepName(d), size: ly(d.distPc!), color: d.kind === 'galaxy' ? '#cfcbe8' : d.kind === 'nebula' ? '#e58a92' : '#9cc7da' }))
-    const known = sky.deep.filter((d) => d.name || d.messier)
+    const deep = (xs: typeof sky.deep) => byDistance(xs).map((d): Item => ({ id: d.id, name: deepName(d), size: ly(d.distPc!), color: TINT[d.kind], cell: photos?.[d.code]?.cell }))
     const near = byDistance(sky.stars.filter((s) => s.name)).slice(0, 25), bright = byDistance(sky.stars.filter((s) => s.name && s.mag < 2 && !near.includes(s)))
     const star = (s: (typeof sky.stars)[number]): Item => ({ id: s.id, name: starName(s, sky.con), size: s.distPc! * LY < 100 ? `${(s.distPc! * LY).toFixed(1)} ly` : ly(s.distPc!), color: s.bv > 1.1 ? '#ffb27a' : s.bv > 0.45 ? '#ffe6b8' : '#cfe0ff' })
+    const [nebulae, galaxies, clusters] = SORTS.map(({ of }) => sky.deep.filter(of))
     return [
-      { title: 'Nearest named stars', items: near.map(star), open: true }, { title: 'Bright stars', items: bright.map(star) },
-      { title: 'Nebulae and star clusters', items: deep(known.filter((d) => d.kind !== 'galaxy' && d.kind !== 'group' && d.distPc! < 40_000)) },
-      { title: 'The Milky Way and its neighbours', open: true, items: [{ id: GALAXY_ID, name: 'Milky Way', size: '', color: '#ffe6b8' }, ...deep(known.filter((d) => d.kind === 'galaxy' && d.distPc! < 2e6))] },
-      { title: 'More distant galaxies', items: deep(known.filter((d) => (d.kind === 'galaxy' || d.kind === 'group') && d.distPc! >= 2e6)) },
+      { title: 'The Milky Way and its neighbours', open: true, items: [{ id: GALAXY_ID, name: 'Milky Way', size: '', color: '#ffe6b8' }, ...deep(galaxies.filter((d) => isKnown(d) && d.distPc! < 2e6))] },
+      { title: 'Nebulae', open: true, items: deep(nebulae) },
+      { title: 'Famous galaxies', open: true, items: deep(galaxies.filter((d) => isKnown(d) && d.distPc! >= 2e6)) },
+      { title: 'All galaxies', items: deep(galaxies) },
+      { title: 'Star clusters', items: deep(clusters) },
+      { title: 'Nearest named stars', items: near.map(star) }, { title: 'Bright stars', items: bright.map(star) },
     ]
-  }, [sky])
+  }, [sky, photos])
   const q = plain(filter.trim())
   return (
     <div className="browser">

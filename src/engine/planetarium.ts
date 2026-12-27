@@ -1,4 +1,4 @@
-import { BackSide, Mesh, MeshBasicNodeMaterial, Matrix4, Quaternion, SphereGeometry, Vector3 } from 'three/webgpu'
+import { BackSide, Mesh, MeshBasicNodeMaterial, Matrix4, Quaternion, SphereGeometry, type Texture, Vector3 } from 'three/webgpu'
 import { type DeepSky, type SkyData, deepName, skyDirection, starName } from '../data/skydata.ts'
 import { type AltAz, type LocalFrame, altAz, constellationAt, fromAltAz, localFrame, magnitude, raDecOf, sunShowing } from '../ephemeris/observe.ts'
 import { AU, DEG, TAU, type Vec3, add, angleBetween, dot, len, norm, scale, sub, wrapPi } from '../ephemeris/vec.ts'
@@ -9,9 +9,12 @@ import { GlowField } from './glow.ts'
 import type { LineBatch, PointBatch } from './lines.ts'
 import { type AtmosphereMaterial, HULL, createAtmosphereMaterial } from './materials/atmosphere.ts'
 import type { Mark } from './overlay.ts'
+import { type Card, PhotoLayer, cardOf } from './photoLayer.ts'
 import { UNIT } from './scale.ts'
 import { type N, fbm, t } from './shading.ts'
+import { Showcase } from './showcase.ts'
 import { SKY_RADIUS, type Sky } from './sky.ts'
+import type { TextureStore } from './textures.ts'
 import type { BodyState, World } from './world.ts'
 
 const PLANETS = ['mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune']
@@ -57,6 +60,8 @@ export class Planetarium {
   private flight: { t: number; seconds: number; from: Vec3; fov: number; to: string } | null = null
   private readonly planets: PointBatch
   private readonly glow: GlowField
+  private readonly photos: PhotoLayer
+  readonly showcase: Showcase
   private readonly earthMesh: Mesh
   private readonly groundUniforms = { light: t.uniform(0), haze: t.uniform(new Vector3()), tint: t.uniform(new Vector3(0.1, 0.1, 0.08)), edge: t.uniform(0.001) } as { light: { value: number }; haze: { value: Vector3 }; tint: { value: Vector3 }; edge: { value: number } }
   private readonly dome = new Mesh(new SphereGeometry(1, 128, 64))
@@ -75,19 +80,56 @@ export class Planetarium {
   readonly data: SkyData
   private readonly airSteps: number
 
-  constructor(world: World, sky: Sky, data: SkyData, airSteps: number, logDepth: boolean) {
+  constructor(world: World, sky: Sky, data: SkyData, airSteps: number, logDepth: boolean, textures: TextureStore, atlas: Texture | null) {
     this.world = world; this.sky = sky; this.data = data; this.airSteps = airSteps
     this.planets = sky.batch(PLANETS.length)
     PLANETS.forEach((id, i) => { this.planets.tint.setXYZW(i, ...({ mars: [1, 0.62, 0.4], saturn: [1, 0.9, 0.7], jupiter: [1, 0.95, 0.86], uranus: [0.7, 0.95, 1], neptune: [0.6, 0.75, 1], earth: [0.65, 0.8, 1] }[id] as [number, number, number] ?? [1, 0.97, 0.9]), 1) })
-    this.glow = new GlowField(data.deep, false, -140, !logDepth)
+    const cards = atlas ? data.deep.map(cardOf).filter((c): c is Card => c !== null) : []
+    this.glow = new GlowField(data.deep, false, -140, !logDepth, atlas, logDepth)
+    this.showcase = new Showcase(cards, this.glow)
+    this.photos = new PhotoLayer(cards, textures, false, -139, !logDepth, 0, (code, k) => this.glow.dim(code, k))
+    this.photos.least = this.showcase.leastDevice
     this.figures = figureLines(data)
     this.earthMesh = new Mesh(new SphereGeometry(500, 128, 24, 0, TAU, Math.PI / 2, Math.PI / 2), this.groundMaterial())
     this.earthMesh.renderOrder = 60; this.earthMesh.frustumCulled = false
     this.dome.renderOrder = 50; this.dome.frustumCulled = false
   }
 
-  get meshes() { return [this.planets.mesh, this.glow.mesh, this.dome, this.earthMesh] }
+  get meshes() { return [this.planets.mesh, this.glow.mesh, ...this.photos.meshes, this.dome, this.earthMesh] }
   get batches() { return [this.planets] }
+  /** Still easing toward a new arrangement, so the picture has to be redrawn. */
+  get busy() { return this.showcase.busy }
+
+  /** Nebulae and galaxies behind the Solar System, where their places on the sky are the same as from the ground. */
+  backdrop(o: Settings, v: { ppr: number; ratio: number; now: number; dt: number }) {
+    const u = this.glow.uniforms
+    u.pixel.value = 1 / v.ppr; u.ratio.value = v.ratio
+    u.gain.value = 0.2; u.photo.value = 0.42; u.big.value = 0.62
+    this.glow.mesh.visible = o.deepSky
+    this.showcase.update({ eye: null, ...v, size: 0.72, most: 110 }, o.deepSky && o.enlarge)
+    this.photos.update({ eye: this.eye, forward: [1, 0, 0], edge: 1, limit: 0, ...v }, false)
+  }
+
+  /** Names for the few best known of them, and for the one under the pointer. */
+  backdropMarks(o: Settings, selected: string | null, hovered: string | null, project: (d: Vec3) => { x: number; y: number } | null): Mark[] {
+    const out: Mark[] = []
+    let named = 0
+    for (const d of this.showcase.shown()) {
+      const chosen = d.id === selected || d.id === hovered
+      if (!chosen && (!o.deepSkyNames || named++ >= 26)) continue
+      const p = project(d.dir)
+      if (p) out.push({ id: d.id, text: deepName(d), x: p.x, y: p.y, r: this.showcase.least(d.code) * 0.62, color: '#eceae4', tint: 'ice', priority: chosen ? 1e8 : 10 - d.rank, alpha: chosen ? 1 : 0.62, selected: d.id === selected, dot: false, size: 12, anchor: 'right' })
+    }
+    const d = selected && !out.some((m) => m.id === selected) ? this.data.deepById.get(selected) : null, p = d && project(d.dir)
+    if (d && p) out.push({ id: d.id, text: deepName(d), x: p.x, y: p.y, r: 5, color: '#eceae4', tint: 'ice', priority: 1e8, alpha: 1, selected: true, dot: true, size: 12, anchor: 'right' })
+    return out
+  }
+
+  pickBackdrop(x: number, y: number, project: (d: Vec3) => { x: number; y: number } | null): string | null {
+    let best: string | null = null, near = 1
+    for (const d of this.showcase.shown()) { const p = project(d.dir), r = p && Math.hypot(p.x - x, p.y - y) / Math.max(12, this.showcase.least(d.code) * 0.8); if (r !== null && r < near) { near = r; best = d.id } }
+    return best
+  }
 
   private groundMaterial() {
     const u = this.groundUniforms as N
@@ -111,7 +153,7 @@ export class Planetarium {
     const s = this.data.star.get(id)
     if (s) return this.sky.direction(s)
     const d = this.data.deepById.get(id)
-    if (d) return skyDirection(d.ra, d.dec)
+    if (d) return d.dir
     if (id.startsWith('con:')) { const c = this.data.con.get(id.slice(4)); return c ? skyDirection(...c.at) : null }
     const b = this.world.states.get(id)
     return b && id !== this.ground ? norm(sub(b.drawn, this.eye)) : null
@@ -188,7 +230,7 @@ export class Planetarium {
   }
 
   /** Light, limits and backdrop for this moment. `ppr` is device pixels per radian. */
-  light(ms: number, o: Settings, ppr: number) {
+  light(ms: number, o: Settings, ppr: number, v: { edge: number; now: number; dt: number; limit: number; ratio: number }) {
     const { up, north, east } = this.frame
     const south = scale(north, -1)
     const e = toThree(east), y = toThree(up), z = toThree(south)
@@ -232,10 +274,16 @@ export class Planetarium {
     this.sky.uniforms.limit.value = limit
     this.sky.uniforms.gain.value = 2.1
     this.wash = Math.exp(-glow * 0.16)
-    this.sky.uniforms.glow.value = 0.24 * Math.exp(-glow * 1.1) * (this.fov < 4 ? this.fov / 4 : 1)
+    this.sky.uniforms.glow.value = 0.24 * Math.exp(-glow * 1.1) * (0.1 + 0.9 * mixStep(3, 42, this.fov))
     this.glow.uniforms.gain.value = 0.34 * Math.exp(-glow * 1.1)
     this.glow.uniforms.pixel.value = 1 / ppr
     this.glow.mesh.visible = o.deepSky
+    // A long exposure shows far more than the eye, so photographs come up to full light only as the view closes in on them.
+    const exposure = (0.42 + 0.83 * mixStep(45, 6, this.fov)) * Math.exp(-glow * 0.95)
+    this.glow.uniforms.photo.value = this.photos.gain.value = exposure
+    this.glow.uniforms.big.value = Math.max(exposure, 0.95 * Math.exp(-glow * 0.95)); this.glow.uniforms.ratio.value = v.ratio
+    this.showcase.update({ eye: null, ppr, ratio: v.ratio, size: 1, most: Math.round(130 * (78 / Math.max(this.fov, 1)) ** 1.1), now: v.now, dt: v.dt }, o.deepSky && o.enlarge)
+    this.photos.update({ eye: this.eye, forward: fromAltAz(this.alt, this.az, this.frame), ppr, ...v }, o.deepSky && o.photos && exposure > 0.004)
 
     const g = this.groundUniforms
     this.earthMesh.visible = o.ground
@@ -312,16 +360,19 @@ export class Planetarium {
       put(s.id, starName(s, this.data.con), this.sky.dirs[i], { priority: 40 - s.mag, alpha: Math.min(0.85, (limit - s.mag) * 1.6) })
     }
     if (o.constellationNames && this.fov > 14) for (const c of this.data.constellations) if (c.rank <= (this.fov > 60 ? 2 : 3)) put(`con:${c.id}`, c.name, skyDirection(...c.at), { priority: 20 - c.rank, alpha: 0.6 * Math.sqrt(this.wash), color: '#9cc7da', tint: 'ice', anchor: 'center', size: 13, r: 0 })
+    // The list is in order of brightness, so it can stop at the first one too faint.
+    const faintest = Math.min(this.deepLabelLimit, visible + 2), codes = this.fov < 8
     if (o.deepSky && o.deepSkyNames) for (const d of this.data.deep) {
-      const m = d.mag ?? 9
-      if (m > this.deepLabelLimit || m > visible + 2 || !(d.messier || d.name)) continue
-      put(d.id, deepName(d), skyDirection(d.ra, d.dec), { priority: 30 - m + (d.messier ? 5 : 0), alpha: 0.7, tint: 'ice', r: Math.max(4, this.pixelsOf(d) * 0.5) })
+      if (d.rank > Math.max(faintest, 11)) break
+      const big = this.showcase.least(d.code)
+      if (!big && (d.rank > faintest || !(d.messier || d.name || codes))) continue
+      put(d.id, deepName(d), d.dir, { priority: 30 - d.rank + (d.messier ? 5 : 0) + (big ? 4 : 0), alpha: 0.95, tint: 'ice', r: this.radiusOf(d) })
     }
     const c = selected && !out.some((m) => m.id === selected) ? this.direction(selected) : null
     if (c && selected) {
       const s = this.data.star.get(selected), d = this.data.deepById.get(selected)
       if (s) put(selected, starName(s, this.data.con), c, { priority: 1e9, alpha: 1 })
-      else if (d) put(selected, deepName(d), c, { priority: 1e9, alpha: 1, r: Math.max(4, this.pixelsOf(d) * 0.5) })
+      else if (d) put(selected, deepName(d), c, { priority: 1e9, alpha: 1, r: this.radiusOf(d) })
       else if (selected.startsWith('con:')) put(selected, this.data.con.get(selected.slice(4))?.name ?? '', c, { priority: 1e9, alpha: 1, anchor: 'center', r: 0 })
     }
     if (this.fov > 6) {
@@ -332,6 +383,8 @@ export class Planetarium {
   }
 
   private ppr = 1000
+  /** Radius on screen, CSS pixels, as drawn. */
+  private radiusOf(d: DeepSky) { return Math.max(4, this.pixelsOf(d) * 0.5, this.showcase.least(d.code) * 0.62) }
   private pixelsOf(d: DeepSky) { return ((d.major ?? 1) / 60) * DEG * this.ppr }
 
   /** Outlines in the style of a printed star atlas: ellipses for galaxies, dashes for open clusters, crossed circles for globulars. */
@@ -342,8 +395,9 @@ export class Planetarium {
     g.lineWidth = 1
     g.strokeStyle = 'rgb(156,199,218)'
     for (const d of this.data.deep) {
-      if ((d.mag ?? 9) > limit) continue
-      const dir = skyDirection(d.ra, d.dec)
+      if (d.rank > limit) break
+      const dir = d.dir
+      if (this.showcase.least(d.code)) continue
       if (o.ground && dot(dir, this.frame.up) < 0) continue
       const p = project(dir)
       if (!p || p.x < -50 || p.y < -50 || p.x > w + 50 || p.y > h + 50) continue
@@ -377,7 +431,7 @@ export class Planetarium {
       if (d < Math.max(reach, r) && d + weight < score) { best = id; score = d + weight }
     }
     if (o.stars) for (let i = 0; i < this.data.stars.length && this.data.stars[i].mag < limit; i++) test(this.data.stars[i].id, this.sky.dirs[i], this.data.stars[i].mag * 1.5, 0)
-    if (o.deepSky) for (const d of this.data.deep) if ((d.mag ?? 9) < Math.max(limit + 2, 7)) test(d.id, skyDirection(d.ra, d.dec), 6 + (d.mag ?? 9), Math.min(60, this.pixelsOf(d) / 2))
+    if (o.deepSky) for (const d of this.data.deep) { if (d.rank > Math.max(limit + 2, 11)) break; const big = this.showcase.least(d.code); if (big || d.rank < Math.max(limit + 2, 7)) test(d.id, d.dir, big ? 0 : 6 + d.rank, Math.min(60, this.radiusOf(d))) }
     return best
   }
 }

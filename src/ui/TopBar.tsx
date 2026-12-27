@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { BookOpen, CalendarDays, ChevronDown, Compass, Orbit, PanelLeft, PanelRight, Route, Ruler, Scale, Search, Settings } from 'lucide-react'
+import { BookOpen, CalendarDays, ChevronDown, Compass, Moon, Orbit, PanelLeft, PanelRight, Route, Ruler, Scale, Search, Settings, Sun } from 'lucide-react'
 import { type LeftTab, type Mode, usePick, useStore } from '../state/store.ts'
 import { engine } from './engineRef.ts'
 import { IconButton, PHONE, Popover, useMedia } from './parts.tsx'
+import { isLight } from './theme.ts'
 
 export function Logo() {
   return (
@@ -47,16 +48,20 @@ function Modes({ phone }: { phone: boolean }) {
 }
 
 export function TopBar() {
-  const { leftOpen, rightOpen, selected, set } = usePick('leftOpen', 'rightOpen', 'selected', 'set')
+  const { leftOpen, rightOpen, selected, theme, set } = usePick('leftOpen', 'rightOpen', 'selected', 'theme', 'set')
   const phone = useMedia(PHONE)
+  useMedia('(prefers-color-scheme: light)')
+  const light = isLight(theme)
   return (
     <header className="topbar">
       <IconButton icon={PanelLeft} label={leftOpen ? 'Hide objects' : 'Show objects'} active={leftOpen} onClick={() => set({ leftOpen: !leftOpen, ...(phone && { rightOpen: false }) })} />
-      {!(phone && selected) && <button type="button" className="brand" onClick={() => engine()?.overview()} title="Whole Solar System (Home)"><Logo /><span>Meridian</span></button>}
+      {!(phone && selected) && <button type="button" className="brand" onClick={() => engine()?.overview()} title="Whole Solar System (Home)"><Logo /><span>Deep Field</span></button>}
       <Modes phone={phone} />
       <Explore phone={phone} />
       <div className="flex-1" />
       <button type="button" className="search-button" aria-label="Search" aria-keyshortcuts="/" onClick={() => set({ dialog: 'search' })}><Search size={16} strokeWidth={1.7} aria-hidden /><span>Search</span><kbd>/</kbd></button>
+      {/* On a phone the bar is full, and Settings has the same choice. */}
+      {!phone && <IconButton icon={light ? Moon : Sun} label={light ? 'Dark theme' : 'Light theme'} onClick={() => set({ theme: light ? 'dark' : 'light' })} />}
       <IconButton icon={Settings} label="Settings" onClick={() => set({ dialog: 'settings' })} />
       {selected && <IconButton icon={PanelRight} label={rightOpen ? 'Hide details' : 'Show details'} active={rightOpen} onClick={() => set({ rightOpen: !rightOpen, ...(phone && { leftOpen: false }) })} />}
     </header>

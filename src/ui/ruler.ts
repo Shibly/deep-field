@@ -15,7 +15,6 @@ const STEPS: Step[] = [
 ]
 const startOf = (year: number, month = 0) => { const d = new Date(0); d.setUTCFullYear(year, month, 1); return d.getTime() }
 
-
 /** Draws and drives the ruler. The scale follows the speed of time, so it always slides at a readable pace. */
 export class Ruler {
   /** Marks for known events, filled in by the event finder. */
@@ -23,6 +22,7 @@ export class Ruler {
   private readonly g: CanvasRenderingContext2D
   private readonly stop = new AbortController()
   private raf = 0
+  private drawn = ''
   private msPerPx = 6 * H / 90
   private manual: number | null = null
   private lastRate = 0
@@ -86,6 +86,11 @@ export class Ruler {
     if (rate !== this.lastRate) { this.lastRate = rate; this.manual = null }
     const want = this.manual ?? Math.max((6 * H) / 90, (rate * 1000) / 55)
     if (!this.drag) this.msPerPx = Math.exp(Math.log(this.msPerPx) + (Math.log(want) - Math.log(this.msPerPx)) * 0.12)
+    // A ruler that has not moved a tenth of a pixel is not drawn again.
+    const theme = document.documentElement.dataset.theme!, sign = `${w} ${h} ${dpr} ${theme} ${Math.round(e.clock.ms / this.msPerPx * 8)} ${this.msPerPx.toPrecision(5)} ${Ruler.events.length} ${Ruler.events[0]?.ms} ${document.fonts.status}`
+    if (sign === this.drawn) return
+    this.drawn = sign
+    const css = getComputedStyle(el), ink = css.getPropertyValue('--color-chalk'), mark = css.getPropertyValue('--color-sodium'), eventInk = css.getPropertyValue('--color-ice')
     const k = this.msPerPx, mid = w / 2, now = e.clock.ms
     const x = (ms: number) => mid + (ms - now) / k
     const from = now - mid * k, to = now + mid * k
@@ -97,8 +102,8 @@ export class Ruler {
     g.textAlign = 'center'; g.textBaseline = 'top'
     const s = STEPS.find((q) => q.ms / k >= 84) ?? STEPS[STEPS.length - 1]
     const edge = (at: number) => Math.min(1, Math.max(0, (Math.min(at, w - at) - 8) / (w * 0.16)))
-    const tick = (at: number, len: number, a: number) => { g.globalAlpha = a * edge(at); g.fillStyle = '#eceae4'; g.fillRect(Math.round(at) - 0.5, 0, 1, len) }
-    const label = (at: number, text: string, strong: boolean) => { g.globalAlpha = (strong ? 0.95 : 0.66) * edge(at); g.fillStyle = '#eceae4'; g.fillText(text, at, 14) }
+    const tick = (at: number, len: number, a: number) => { g.globalAlpha = a * edge(at); g.fillStyle = ink; g.fillRect(Math.round(at) - 0.5, 0, 1, len) }
+    const label = (at: number, text: string, strong: boolean) => { g.globalAlpha = (strong ? 0.95 : 0.66) * edge(at); g.fillStyle = ink; g.fillText(text, at, 14) }
     const sub = (a: number, b: number) => { for (let i = 1; i < s.minor; i++) tick(x(a + ((b - a) * i) / s.minor), 4, 0.42) }
 
     if (s.kind === 'time' || (s.kind === 'day' && s.n === 1)) {
@@ -125,11 +130,11 @@ export class Ruler {
     for (const v of Ruler.events) {
       if (v.ms < from || v.ms > to) continue
       const at = x(v.ms)
-      g.globalAlpha = edge(at); g.fillStyle = '#9cc7da'
+      g.globalAlpha = edge(at); g.fillStyle = eventInk
       g.beginPath(); g.moveTo(at - 3.5, 0); g.lineTo(at + 3.5, 0); g.lineTo(at, 6); g.fill()
     }
     g.globalAlpha = 1
-    g.fillStyle = '#f0b35b'
+    g.fillStyle = mark
     g.fillRect(mid - 0.75, 0, 1.5, h)
   }
 

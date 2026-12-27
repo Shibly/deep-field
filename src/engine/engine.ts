@@ -1,10 +1,11 @@
-import { ACESFilmicToneMapping, Color, type Mesh, RenderPipeline, Scene, Vector3, WebGPURenderer } from 'three/webgpu'
+import { Color, HalfFloatType, type Mesh, NoToneMapping, Quaternion, RenderPipeline, Scene, type Texture, Vector3, WebGPURenderer } from 'three/webgpu'
 import { bloom } from 'three/addons/tsl/display/BloomNode.js'
 import { CORE_BODIES } from '../data/bodies.ts'
 import { type Catalogue, loadCatalogue, minorMoonBody, probeBody, smallBody } from '../data/catalogue.ts'
 import { FEATURES, type Feature, featuresOf } from '../data/features.ts'
+import { loadPhotos } from '../data/photos.ts'
 import type { Body } from '../data/types.ts'
-import { GALAXY_ID, loadSkyData, skyData, skyDirection } from '../data/skydata.ts'
+import { GALAXY_ID, loadWholeSky, skyData, skyDirection } from '../data/skydata.ts'
 import type { SkyEvent } from '../ephemeris/events.ts'
 import { heliocentricPosition, relativePosition } from '../ephemeris/system.ts'
 import { AU, DEG, type Vec3, add, dot, len, norm, scale, sub } from '../ephemeris/vec.ts'
@@ -23,6 +24,7 @@ import { drawFlare } from './flare.ts'
 import { Input } from './input.ts'
 import { LineBatch, type PointBatch } from './lines.ts'
 import { OrbitPath } from './orbits.ts'
+import { onScreenChange, screenIsHdr, setHdr, toScreen } from './output.ts'
 import { Guides } from './guides.ts'
 import { type Mark, Overlay } from './overlay.ts'
 import { Planetarium, figureLines } from './planetarium.ts'
@@ -67,8 +69,10 @@ export class Engine {
   width = 1
   height = 1
   hovered: string | null = null
-  private pipeline!: RenderPipeline
-  private bloomPass: N = null
+  /** One drawing pipeline with smoothed edges and one without, for deep space, where nothing has an edge. */
+  private pipes: Partial<Record<'edges' | 'plain', { pipeline: RenderPipeline; pass: N; bloom: N }>> = {}
+  private canHdr = false
+  private atlas: Promise<Texture | null> | null = null
   private lines!: LineBatch
   private readonly views = new Map<string, BodyView>()
   private readonly paths = new Map<string, OrbitPath>()
@@ -126,10 +130,12 @@ export class Engine {
     const renderer = (this.renderer = new WebGPURenderer({
       antialias: true, alpha: false, powerPreference: 'high-performance', forceWebGL: backend.webgl,
       reversedDepthBuffer: backend.reversed, logarithmicDepthBuffer: this.logDepth,
+      // Sixteen bits a channel let the canvas hold light brighter than white. Only WebGPU can show it.
+      ...(!backend.webgl && { outputType: HalfFloatType }),
     }))
     await renderer.init()
-    renderer.toneMapping = ACESFilmicToneMapping
-    renderer.toneMappingExposure = 1
+    // Light turns into screen colours in one place, at the end of the pipeline: see output.ts.
+    renderer.toneMapping = NoToneMapping
     renderer.setClearColor(new Color(0x000000), 1)
     renderer.onDeviceLost = () => { this.running = false; useStore.setState({ failure: 'The graphics device stopped responding.' }) }
     this.host.append(renderer.domElement, this.overlay.canvas)
@@ -143,6 +149,9 @@ export class Engine {
     const q = useStore.getState().quality
     this.setQuality(q === 'auto' ? guessTier(webgpu) : q)
     useStore.setState({ renderer: webgpu ? 'WebGPU' : 'WebGL 2' })
+    this.canHdr = webgpu
+    this.applyHdr()
+    this.stop.push(onScreenChange(() => this.applyHdr()))
 
     this.input = new Input(this, renderer.domElement)
     const watch = new ResizeObserver(() => this.resize())
@@ -155,9 +164,30 @@ export class Engine {
     this.lastMs = this.clock.ms
     void this.loadSky()
     void this.loadSmall()
+    this.textures.onProgress = () => this.wake()
+    // Anything the viewer does, and any change that is not the clock's own report, brings back full speed.
+    const nudge = () => this.wake(), on = { capture: true, passive: true } as const
+    for (const e of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'keydown', 'keyup', 'touchmove']) { window.addEventListener(e, nudge, on); this.stop.push(() => window.removeEventListener(e, nudge, on)) }
+    this.stop.push(useStore.subscribe((s, p) => { for (const k in s) if (s[k as keyof AppState] !== p[k as keyof AppState] && k !== 'nowMs' && k !== 'aim' && k !== 'fromSun') { this.wake(2600); return } }))
     this.running = true
     this.last = performance.now()
     renderer.setAnimationLoop((now: number) => this.frame(now))
+  }
+
+  /** The scene shines past white when the browser, the screen and the viewer all allow it. */
+  private applyHdr() {
+    const ready = this.canHdr && screenIsHdr()
+    setHdr(ready && useStore.getState().settings.hdr)
+    useStore.setState({ hdrReady: ready })
+  }
+
+  /** Photographs and their shared sheet, once for both views that use them. Null leaves the drawn glows. */
+  private loadAtlas(): Promise<Texture | null> {
+    return (this.atlas ??= Promise.all([loadPhotos(), this.textures.sheet(`photos/${this.tier.maxTexture > 2048 ? 'atlas' : 'thumbs'}.webp`).catch(() => null)]).then(([, sheet]) => sheet))
+  }
+
+  private addStars(which: 'faint' | 'deep') {
+    void this.sky?.load(which).then((b) => { if (b && !b.mesh.parent) this.scene.add(b.mesh); this.wake() })
   }
 
   private async loadSky() {
@@ -165,28 +195,52 @@ export class Engine {
     if (!sky) return
     this.sky = sky
     this.scene.add(sky.bright.mesh)
-    const small = await this.textures.request('milky-way', 2048, true)
-    if (small) { sky.setMap(small); this.scene.add(sky.milkyWay) }
-    if (this.tier.faintStars) { const f = await sky.loadFaint().catch(() => null); if (f) this.scene.add(f.mesh) }
-    if (this.tier.maxTexture >= 4096) { const big = await this.textures.request('milky-way', 4096, true); if (big) { sky.setMap(big); this.textures.release('milky-way', 2048) } }
+    this.scene.add(sky.tiles.group)
+    sky.tiles.onChange = () => this.wake()
+    void this.fitSky()
+    if (this.tier.faintStars) this.addStars('faint')
+    // The nebulae and galaxies behind the planets wait until the planets themselves are there.
+    for (let i = 0; i < 40 && (!useStore.getState().ready || this.textures.pendingCount > 0); i++) await new Promise((done) => setTimeout(done, 150))
+    if (this.running) await this.needPlanetarium()
+    this.wake()
+  }
+
+  private skyShown = 0
+  private skyJob: Promise<void> = Promise.resolve()
+  /** Brings the Milky Way to the size this quality allows, small first, and lets the size before it go. Tiles sharpen its bright band: see skyTiles.ts. */
+  private fitSky() {
+    return (this.skyJob = this.skyJob.then(async () => {
+      const sky = this.sky
+      for (;;) {
+        const top = Math.min(4096, this.tier.maxTexture), shown = this.skyShown
+        if (!sky || shown === top) return
+        const size = shown ? top : 2048
+        const map = await this.textures.request('milky-way', size, true)
+        if (!map) return
+        sky.setMap(map, size); this.skyShown = size
+        if (shown) this.textures.release('milky-way', shown); else this.scene.add(sky.milkyWay)
+      }
+    }))
   }
 
   /** Builds the planetarium the first time someone looks up. */
   private async needPlanetarium(): Promise<Planetarium | null> {
     if (this.planetarium) return this.planetarium
-    const data = await loadSkyData().catch(() => null)
+    const [data, atlas] = await Promise.all([loadWholeSky().catch(() => null), this.loadAtlas()])
     if (!data || !this.sky || this.planetarium) return this.planetarium
-    const p = (this.planetarium = new Planetarium(this.world, this.sky, data, this.tier.airSteps, this.logDepth))
+    const p = (this.planetarium = new Planetarium(this.world, this.sky, data, this.tier.airSteps, this.logDepth, this.textures, atlas))
     for (const m of p.meshes) { m.visible = false; this.scene.add(m) }
+    await this.warm(p.meshes, 'sky')
     return p
   }
 
   private async needDeep(): Promise<DeepSpace | null> {
     if (this.deep) return this.deep
-    const data = await loadSkyData().catch(() => null)
+    const [data, atlas] = await Promise.all([loadWholeSky().catch(() => null), this.loadAtlas()])
     if (!data || !this.sky || this.deep) return this.deep
-    const d = (this.deep = new DeepSpace(data, this.sky, this.tier.faintStars))
+    const d = (this.deep = new DeepSpace(data, this.sky, this.textures, atlas, this.tier.faintStars, this.tier.volumeSteps))
     for (const m of d.meshes) { m.visible = false; this.scene.add(m) }
+    await this.warm(d.meshes, 'deep')
     return d
   }
 
@@ -297,7 +351,8 @@ export class Engine {
     if (s.scale !== p.scale && this.mode === 'solar') this.setScale(s.scale)
     if (s.place !== p.place && this.planetarium && this.mode === 'sky') this.standAt(s.place)
     if (s.quality !== p.quality) this.setQuality(s.quality === 'auto' ? guessTier(s.renderer === 'WebGPU') : s.quality)
-    if (s.settings.bloom !== p.settings.bloom) this.buildPipeline()
+    if (s.settings.bloom !== p.settings.bloom) this.dropPipelines()
+    if (s.settings.hdr !== p.settings.hdr) this.applyHdr()
     if (s.playing !== p.playing) this.clock.playing = s.playing
     if (s.rate !== p.rate) { this.clock.rate = s.rate; if (this.until && this.until.rate !== s.rate) this.until = null }
   }
@@ -309,25 +364,50 @@ export class Engine {
     this.textures.budget = this.tier.textureMemory
     for (const view of this.views.values()) view.dispose()
     this.views.clear()
-    if (this.tier.faintStars && this.sky && !this.sky.faint) void this.sky.loadFaint().then((f) => { if (f) this.scene.add(f.mesh) }, () => undefined)
+    if (this.tier.faintStars) this.addStars('faint')
+    void this.fitSky()
     useStore.setState({ activeQuality: q })
-    this.buildPipeline()
+    this.dropPipelines()
     this.resize()
   }
 
-  private buildPipeline() {
-    this.pipeline?.dispose()
-    this.bloomPass?.dispose?.()
-    const pipeline = (this.pipeline = new RenderPipeline(this.renderer))
-    const scenePass = t.pass(this.scene, this.rig.camera, { samples: this.tier.samples })
-    let out: N = scenePass.getTextureNode('output')
-    this.bloomPass = null
+  private get pipe() {
+    const kind = this.mode === 'deep' ? 'plain' : 'edges'
+    return (this.pipes[kind] ??= this.buildPipeline(kind === 'plain' ? 0 : this.tier.samples))
+  }
+
+  private dropPipelines() {
+    for (const p of Object.values(this.pipes)) { p.pipeline.dispose(); p.bloom?.dispose?.(); p.pass.dispose?.() }
+    this.pipes = {}
+  }
+
+  private buildPipeline(samples: number) {
+    const pipeline = new RenderPipeline(this.renderer)
+    const pass = t.pass(this.scene, this.rig.camera, { samples })
+    let out: N = pass.getTextureNode('output'), glow: N = null
     if (this.tier.bloom && useStore.getState().settings.bloom) {
-      this.bloomPass = bloom(out, 0.42, 0.72, 1.05)
-      this.bloomPass.setResolutionScale(this.tier.bloomScale)
-      out = out.add(this.bloomPass)
+      glow = bloom(out, 0.42, 0.72, 1.05)
+      glow.setResolutionScale(this.tier.bloomScale)
+      out = out.add(glow)
     }
-    pipeline.outputNode = out
+    pipeline.outputColorTransform = false
+    pipeline.outputNode = toScreen(out)
+    return { pipeline, pass, bloom: glow }
+  }
+
+  /** Prepares the shaders of layers that are about to appear, off the main thread where the browser can, so the first frame does not stall. */
+  private async warm(meshes: Mesh[], mode: Mode) {
+    const before = meshes.map((m) => m.visible), now = this.mode
+    const rest = this.scene.children.filter((c) => c.visible && !meshes.includes(c as Mesh))
+    this.mode = mode
+    const { pass } = this.pipe
+    this.mode = now
+    for (const m of meshes) m.visible = true
+    for (const c of rest) c.visible = false
+    const done = pass.compileAsync(this.renderer) as Promise<void>
+    meshes.forEach((m, i) => { m.visible = before[i] })
+    for (const c of rest) c.visible = true
+    await done.catch(() => undefined)
   }
 
   resize() {
@@ -343,7 +423,7 @@ export class Engine {
 
   overview(seconds = 2.6) {
     if (this.mode === 'sky') { const s = useStore.getState().place.lat < 0 ? 0 : 180; this.planetarium?.face(s, 26, 78); return }
-    if (this.mode === 'deep') { this.deep?.goTo('sun', seconds, 40); return }
+    if (this.mode === 'deep') { this.deep?.goTo(GALAXY_ID, seconds + 1); return }
     const s = this.world.get('sun')
     const reach = drawnDistance(this.scaleParams, 30 * AU) * (this.width < this.height ? 2.5 : 1.55)
     this.rig.up = [0, 0, 1]
@@ -455,7 +535,7 @@ export class Engine {
       if (over()) return
       this.setMode('deep')
       d!.start(yaw, 0.42, 0.0025)
-      if (!target || !d!.goTo(target, 5)) d!.goTo('sun', 4.6, 40)
+      if (!target || !d!.goTo(target, 5)) d!.goTo(GALAXY_ID, 5.4)
     } else if (from === 'deep' && to === 'solar') {
       d!.goTo('sun', 2.6, 0.0025)
       await this.wait(2.5)
@@ -483,7 +563,7 @@ export class Engine {
         if (target && p!.direction(target)) p!.look(target, false, 0.01)
       } else if (to === 'deep') {
         d!.start(0.6, 0.4, 40)
-        if (target) d!.goTo(target, 3.6)
+        d!.goTo(target ?? GALAXY_ID, 3.6)
       } else {
         this.rig.flyTo(this.world, { target: place.body, yaw: place.lon * DEG, pitch: place.lat * DEG, distance: 1.12, locked: true }, 0)
         this.comeHome(target)
@@ -731,14 +811,38 @@ export class Engine {
 
   // Frame ------------------------------------------------------------------------------------------
 
+  private awake = 0
+  private drawnAt = 0
+  private rested = false
+  private readonly still = { q: new Quaternion(), fov: 0, distance: 0 }
+  /** Keeps drawing at full speed for a while. */
+  wake(ms = 1500) { this.awake = Math.max(this.awake, performance.now() + ms) }
+
+  /** Milliseconds a still picture may stand before it is drawn again. */
+  private rest(state: AppState): number {
+    const c = this.clock
+    // Leaving the Solar System can stop its camera in mid-flight, so that camera counts only there.
+    if (c.gliding || Math.abs(c.speed) > 1000 || this.waits.length || this.morph || this.snap || (this.mode === 'solar' && (this.drift || this.rig.flying || this.rig.mode === 'fly')) || state.travelling || state.veil || !state.ready || this.textures.pendingCount > 0) return 0
+    if (this.mode === 'deep' ? this.deep?.busy : this.planetarium?.busy) return 0
+    // In real time nothing on screen moves a pixel in this long, unless the view is magnified and the sky turns under it.
+    const drift = this.mode === 'sky' ? 0.3 / (7.3e-5 * this.pixelsPerRadian * this.renderer.getPixelRatio()) : Infinity
+    // The surface of the Sun, a comet's tail and a storm move on their own.
+    const lively = this.mode !== 'deep' && (state.lenses.storm || (state.settings.solarActivity && (this.screen.get('sun')?.r ?? 0) > 40 && this.screen.get('sun')!.visible) || this.world.list.some((s) => s.body.kind === 'comet' && this.screen.get(s.body.id)?.visible && len(sub(s.drawn, this.rig.position)) < s.radius * 4e4))
+    return Math.min(lively ? 30 : 100, drift * 1000)
+  }
+
   private frame(now: number) {
     if (!this.running) return
-    const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000))
-    if (this.governor.sample(now - this.last)) this.resize()
+    const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000)), state = useStore.getState()
+    const resting = now > this.awake && now - this.drawnAt < this.rest(state) - 4
+    // Only an unbroken run of drawn frames says how fast the device is.
+    if (!resting && !this.rested && this.governor.sample(now - this.last)) this.resize()
+    this.rested = resting
     this.last = now
     this.real += dt
-    const state = useStore.getState()
     this.clock.tick(dt)
+    if (resting) { this.publish(state, now); return }
+    this.drawnAt = now
     if (this.until && this.clock.ms >= this.until.ms) { this.until = null; this.clock.playing = false; useStore.setState({ playing: false, rate: 1 }) }
     this.stepScale(dt)
     if (this.drift && this.mode === 'solar' && !this.rig.flying) this.rig.rotate(-this.drift * dt, 0)
@@ -761,16 +865,25 @@ export class Engine {
     this.rig.setDepthRange(this.nearestSurface(), this.logDepth)
     this.project()
     this.updateBodies(state, now)
-    this.updateSky(state)
+    this.updateSky(state, now, dt)
     this.updateLines(state)
     this.updateSmall(state, dt)
-    this.pipeline.render()
+    this.pipe.pipeline.render()
     this.takePicture()
     this.overlay.draw(this.marks(state), this.width, this.height, this.hovered, (g) => {
       this.lens(g, state, dt)
       sky?.symbols(g, state.settings, this.width, this.height, this.pixelsPerRadian, this.toView)
     })
 
+    const q = this.rig.camera.quaternion, reach = deep ? deep.distance : this.rig.distanceInRadii
+    if (Math.abs(q.dot(this.still.q)) < 1 - 1e-10 || Math.abs(this.still.fov / this.rig.camera.fov - 1) > 1e-5 || Math.abs(this.still.distance / reach - 1) > 1e-5) this.wake()
+    this.still.q.copy(q); this.still.fov = this.rig.camera.fov; this.still.distance = reach
+    this.publish(state, now)
+  }
+
+  /** Reports to the interface a few times a second, and tidies memory now and then. */
+  private publish(state: AppState, now: number) {
+    const sky = this.mode === 'sky' ? this.planetarium : null, deep = this.mode === 'deep' ? this.deep : null
     if (now - this.lastPublish > 100) {
       this.lastPublish = now
       if (sky) useStore.setState({ aim: sky.aimReport() })
@@ -893,7 +1006,7 @@ export class Engine {
     }
   }
 
-  private updateSky(state: AppState) {
+  private updateSky(state: AppState, now: number, dt: number) {
     const sky = this.sky
     if (!sky) return
     const o = state.settings
@@ -901,23 +1014,39 @@ export class Engine {
     sky.milkyWay.visible = o.milkyWay
     sky.bright.mesh.visible = o.stars
     if (sky.faint) sky.faint.mesh.visible = o.stars && this.rig.camera.fov < 60
+    if (sky.deep) sky.deep.mesh.visible = false
     sky.uniforms.unit.value = ratio
     sky.uniforms.limit.value = 6.6 + 2.2 * Math.log10(45 / this.rig.camera.fov)
     sky.uniforms.gain.value = 0.85
     sky.uniforms.glow.value = 0.2
+    sky.uniforms.pixel.value = 1 / (this.pixelsPerRadian * ratio)
     const p = this.planetarium, d = this.deep
+    const half = Math.tan((this.rig.camera.fov * DEG) / 2)
+    const look = { edge: Math.cos(Math.atan(half * Math.hypot(1, this.width / this.height))), now, dt, ratio, limit: this.tier.maxTexture >= 8192 ? 4096 : 2048 }
+    sky.tiles.group.visible = o.milkyWay && this.mode !== 'deep'
+    if (sky.tiles.group.visible) { const f = this.rig.camera.getWorldDirection(v); sky.tiles.update({ forward: [f.x, -f.z, f.y], edge: look.edge, ppr: this.pixelsPerRadian * ratio, now, dt }, this.tier.skyTiles) } else if (this.mode === 'deep') sky.tiles.clear()
     if (p) {
       const on = this.mode === 'sky'
       for (const m of p.meshes) m.visible = on
-      if (on) { p.light(this.clock.ms, o, this.pixelsPerRadian * ratio); for (const b of p.batches) this.batchFrame(b); if (sky.faint) sky.faint.mesh.visible = o.stars && sky.uniforms.limit.value > 5.8 }
+      if (this.mode === 'solar') p.backdrop(o, { ppr: this.pixelsPerRadian * ratio, ratio, now, dt })
+      if (on) {
+        p.light(this.clock.ms, o, this.pixelsPerRadian * ratio, look)
+        for (const b of p.batches) this.batchFrame(b)
+        const limit = sky.uniforms.limit.value
+        if (sky.faint) sky.faint.mesh.visible = o.stars && limit > 5.8
+        if (sky.deep) sky.deep.mesh.visible = o.stars && limit > 9
+        // Three quarters of a million stars more, fetched when someone first looks closely enough to need them.
+        else if (this.tier.faintStars && limit > 8.6) this.addStars('deep')
+      }
     }
     if (d) {
       const on = this.mode === 'deep'
-      if (on && sky.faintData) { const had = d.batches.length; d.loadFaint(); if (d.batches.length > had) this.scene.add(d.batches[had].mesh) }
-      for (const m of d.meshes) m.visible = on
-      if (on) { sky.bright.mesh.visible = false; if (sky.faint) sky.faint.mesh.visible = false; for (const b of d.batches) this.batchFrame(b); d.light(this.pixelsPerRadian * ratio, ratio, o) }
+      if (on) { if (this.tier.maxTexture >= 8192 && useStore.getState().activeQuality === 'ultra') this.addStars('deep'); d.loadFaint() }
+      for (const m of d.meshes) { if (!m.parent) this.scene.add(m); m.visible = on }
+      if (on) { sky.bright.mesh.visible = false; if (sky.faint) sky.faint.mesh.visible = false; for (const b of d.batches) this.batchFrame(b); const f = this.rig.camera.getWorldDirection(v); d.light({ ppr: this.pixelsPerRadian * ratio, unit: ratio, forward: [f.x, -f.z, f.y], ...look }, o) }
     }
-    for (const b of [sky.bright, sky.faint]) if (b) this.batchFrame(b)
+    sky.trim()
+    for (const b of [sky.bright, sky.faint, sky.deep]) if (b) this.batchFrame(b)
     sky.setYear(1970 + this.clock.ms / 31_556_952_000)
   }
 
@@ -1029,6 +1158,8 @@ export class Engine {
       const p = c.rank <= 2 ? this.toScreen(skyDirection(...c.at)) : null
       if (p) out.push({ id: `con:${c.id}`, text: c.name, x: p.x, y: p.y, r: 0, color: '#9cc7da', tint: 'ice', alpha: 0.5, selected: false, dot: false, passive: true, priority: -10, size: 12, anchor: 'center' })
     }
+    const back = o.deepSky && this.planetarium
+    if (back) for (const m of back.backdropMarks(o, state.selected, this.hovered, this.toView)) if (!discs.some((d) => Math.hypot(d.p.x - m.x, d.p.y - m.y) < d.p.r)) out.push(m)
     out.push(...this.guides.marks)
     return out
   }
@@ -1110,7 +1241,7 @@ export class Engine {
     if (!best || best === 'sun') best = this.overlay.hit(x, y) ?? best
     // Labels of places win over the ground they sit on.
     else { const label = this.overlay.hit(x, y); if (label?.startsWith(`${best}/`)) best = label }
-    return best ?? this.cloud?.pick(x, y, touch ? 16 : 8, (w) => this.projectScene(w))?.id ?? null
+    return best ?? this.cloud?.pick(x, y, touch ? 16 : 8, (w) => this.projectScene(w))?.id ?? (useStore.getState().settings.deepSky ? this.planetarium?.pickBackdrop(x, y, this.toView) ?? null : null)
   }
 
   get stats() { return { frameMs: this.governor.average, resolution: this.governor.scale, textureBytes: this.textures.bytes, views: this.views.size, lines: this.lines.count, meshes: (this.scene.children as Mesh[]).length } }
@@ -1121,7 +1252,7 @@ export class Engine {
     this.input?.dispose()
     void this.renderer?.setAnimationLoop(null)
     for (const view of this.views.values()) view.dispose()
-    this.pipeline?.dispose()
+    this.dropPipelines()
     this.renderer?.dispose()
     this.host.replaceChildren()
   }

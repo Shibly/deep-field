@@ -177,17 +177,8 @@ write('public/data/stars.json', {
     // HYG cuts proper motions at 9999.99, which only Barnard's Star exceeds (Gaia DR3).
     Number(s.pmra || 0), s.hip === '87937' ? 10362.39 : Number(s.pmdec || 0), Number(s.hip || 0), s.proper, s.bayer, s.flam, s.con, s.spect]),
 })
-const faint = hyg.filter((s) => !listed(s as never))
-const bin = new DataView(new ArrayBuffer(faint.length * 12))
-faint.forEach((s, i) => {
-  bin.setUint16(i * 12, Math.round((Number(s.ra) / 24) * 65535), true)
-  bin.setInt16(i * 12 + 2, Math.round((Number(s.dec) / 90) * 32767), true)
-  bin.setInt16(i * 12 + 4, Math.round(Number(s.mag) * 1000), true)
-  bin.setInt16(i * 12 + 6, Math.round(Number(s.ci || 0.6) * 1000), true)
-  bin.setFloat32(i * 12 + 8, Number(s.dist) >= 100000 ? 0 : Number(s.dist), true)
-})
-writeFileSync(root('public/data/stars-faint.bin'), Buffer.from(bin.buffer))
-console.log(`  stars ${bright.length} bright + ${faint.length} faint`)
+// Fainter stars come from tools/build-stars.ts.
+console.log(`  stars ${bright.length} bright`)
 
 // --- Constellations: d3-celestial (BSD-3-Clause) ----------------------------------------------------------
 const lines = json('sky/lines.json').features
@@ -208,7 +199,6 @@ const dms = (s: string) => { const g = s.startsWith('-') ? -1 : 1; const [d, m, 
 const ngc = [...csv('sky/ngc.csv', ';'), ...csv('sky/ngc-addendum.csv', ';')]
 const dso = ngc.filter((o) => o.RA && !['Dup', 'NonEx', '*', '**', 'Other'].includes(o.Type) || (o.M && o.Type !== 'Dup'))
   .map((o) => ({ o, mag: Number(o['V-Mag'] || o['B-Mag'] || 99) }))
-  .filter(({ o, mag }) => o.M || o['Common names'] || mag <= 11)
   .map(({ o, mag }) => [o.Name.replace(/^(NGC|IC)0*(\d+.*)$/, '$1 $2'), o.M ? Number(o.M) : null, o.Type, round(hms(o.RA), 4), round(dms(o.Dec), 4), mag === 99 ? null : mag,
     Number(o.MajAx) || null, Number(o.MinAx) || null, Number(o.PosAng) || 0, o.Const, o['Common names'], o.Hubble || null, o.Redshift ? Number(o.Redshift) : null])
 // Published distances from Wikidata (tools/fetch-dso-distances.ts), else Hubble's law for galaxies whose redshift is not dominated by local motion.
@@ -238,9 +228,11 @@ for (const d of dso) {
 }
 const messier = new Set(dso.map((d) => d[1]).filter(Boolean))
 console.log(`  deep sky ${dso.length}, Messier missing:`, Array.from({ length: 110 }, (_, i) => i + 1).filter((m) => !messier.has(m)).join(',') || 'none')
-write('public/data/dso.json', {
+// The well-known ones load with the sky. The other eleven thousand follow in a file of their own.
+const leading = (d: (typeof dso)[number]) => d[1] !== null || !!d[10] || (d[5] as number ?? 99) <= 11
+for (const [file, keep] of [['dso', true], ['dso-more', false]] as const) write(`public/data/${file}.json`, {
   source: 'OpenNGC by Mattia Verga. CC BY-SA 4.0',
-  fields: ['id', 'messier', 'type', 'raDeg', 'decDeg', 'mag', 'majArcmin', 'minArcmin', 'paDeg', 'con', 'names', 'hubble', 'redshift', 'distPc', 'distFrom'], rows: dso,
+  fields: ['id', 'messier', 'type', 'raDeg', 'decDeg', 'mag', 'majArcmin', 'minArcmin', 'paDeg', 'con', 'names', 'hubble', 'redshift', 'distPc', 'distFrom'], rows: dso.filter((d) => leading(d) === keep),
 })
 
 // --- Reference positions for the tests ------------------------------------------------------------------------

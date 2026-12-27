@@ -103,7 +103,7 @@ export class Input {
 
   private keyDown(e: KeyboardEvent) {
     const from = e.target as HTMLElement | null
-    if (e.metaKey || e.ctrlKey || e.altKey || from?.closest('input, textarea, select, [role="slider"], [role="dialog"], [contenteditable]')) return
+    if (e.metaKey || e.ctrlKey || e.altKey || from?.closest('input, textarea, select, [role="slider"], dialog, [role="dialog"], [contenteditable]')) return
     const { engine } = this
     const s = useStore.getState()
     this.keys.add(e.code)

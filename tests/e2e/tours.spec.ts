@@ -135,7 +135,7 @@ test('the scale model follows the chosen Sun', async ({ page }, info) => {
 
 test('the sky keeps its picture however long the page stays open', async ({ page }, info) => {
   await open(page, info)
-  await page.waitForFunction(() => { const e = window.meridian as any; return e.tier.maxTexture < 4096 || e.textures.cache.has('4096/milky-way') }, null, { timeout: 20_000 })
+  await page.waitForFunction(() => { const e = window.meridian as any; const top = Math.min(e.tier.maxTexture, 4096); return top < 4096 || e.textures.cache.has(`${top}/milky-way`) }, null, { timeout: 20_000 })
   const left = await page.evaluate(() => { const e = window.meridian as any, had = [...e.textures.cache.keys()].filter((k: string) => k.includes('milky-way')).length; e.textures.sweep(performance.now() + 1e7); return [had, [...e.textures.cache.keys()].filter((k: string) => k.includes('milky-way')).length] })
   expect(left[1]).toBe(left[0])
   expect(left[0]).toBeGreaterThan(0)

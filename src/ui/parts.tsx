@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useId, useRef, useState } from 'react'
 import { ChevronRight, type LucideIcon, X } from 'lucide-react'
 
 export function IconButton({ icon: Icon, label, onClick, active, className = '', size = 18, disabled }: { icon: LucideIcon; label: string; onClick: () => void; active?: boolean; className?: string; size?: number; disabled?: boolean }) {
@@ -59,7 +59,8 @@ export function Popover({ button, children, label, className = '', align = 'cent
 /** Native modal: the browser traps focus, closes on Escape and returns focus afterwards. */
 export function Modal({ label, onClose, children, className = '', focus }: { label: string; onClose: () => void; children: ReactNode; className?: string; focus?: RefObject<HTMLElement | null> }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  // Closed while still on the page, or the browser would not hand focus back.
+  useLayoutEffect(() => {
     const d = ref.current!
     if (!d.open) d.showModal()
     ;(focus?.current ?? d).focus()

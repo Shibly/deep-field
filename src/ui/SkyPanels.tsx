@@ -1,16 +1,17 @@
-import { type ReactNode, useMemo } from 'react'
+import { type ReactNode, useMemo, useState } from 'react'
 import { Eye, Rocket, Telescope } from 'lucide-react'
 import type { Group } from '../data/describe.ts'
 import { deepLines, fixedSky, skyGroup, starLines, starType } from '../data/describeSky.ts'
 import { type DeepSky, GALAXY_ID, type SkyData, type Star, codeName, deepName, kindName, starDesignation, starName } from '../data/skydata.ts'
+import { type Photo, photoSize, photoUrl } from '../data/photos.ts'
 import { GALAXY, SKY_NOTES } from '../data/skyfacts.ts'
 import { useStore } from '../state/store.ts'
 import { engine } from './engineRef.ts'
 import { Gallery, Lines, Links, PanelHead } from './InfoPanel.tsx'
 import { num } from './format.ts'
-import { Section } from './parts.tsx'
+import { CloseButton, Modal, Section } from './parts.tsx'
 import { useSlowMs } from './SkyBrowser.tsx'
-import { useSky } from './useCatalogue.ts'
+import { usePhotos, useSky } from './useCatalogue.ts'
 
 const go = (id: string) => engine()?.goTo(id)
 
@@ -64,8 +65,40 @@ function StarPanel({ s, sky }: { s: Star; sky: SkyData }) {
   )
 }
 
+const Credit = ({ p }: { p: Photo }) => <a href={p.page} target="_blank" rel="noreferrer">{p.credit}</a>
+
+/** The photograph the scene itself is drawn with. Its licence asks for the credit to be in plain sight. */
+function Portrait({ code, name }: { code: string; name: string }) {
+  const book = usePhotos(), [open, setOpen] = useState(false)
+  const own = book?.[code]
+  if (!own) return null
+  const host = own.inside ? own.inside : code, p = book[host]
+  const size = (n: number) => (p.aspect >= 1 ? { width: n, height: Math.round(n / p.aspect) } : { width: Math.round(n * p.aspect), height: n })
+  const small = photoSize(p, 700), large = photoSize(p, 2048, 2048), title = p.title || name
+  return (
+    <figure>
+      <button type="button" className="portrait" onClick={() => setOpen(true)} aria-label={`Enlarge: ${title}`}><img src={photoUrl(host, small)} alt={title} {...size(small)} /></button>
+      <figcaption className="credit"><Credit p={p} /></figcaption>
+      {open && (
+        <Modal label={title} onClose={() => setOpen(false)} className="photo">
+          <img src={photoUrl(host, large)} alt={title} {...size(large)} />
+          <footer><div><b>{title}</b><small><Credit p={p} /></small></div><CloseButton onClick={() => setOpen(false)} /></footer>
+        </Modal>
+      )}
+    </figure>
+  )
+}
+
+/** What in the scene is measured and what is filled in, for this object. */
+function caveat(d: DeepSky, photo: Photo | undefined) {
+  if (!photo) return d.kind === 'galaxy' ? 'There is no photograph of it here, so the scene shows a soft disc with the right place, width and tilt. Its spiral arms are a generic pattern.' : d.kind === 'open' ? 'Its stars come from the star catalogue.' : 'There is no photograph of it here, so the scene shows a soft glow with the right place and width.'
+  if (d.kind === 'galaxy' || d.kind === 'group') return 'From here you see the photograph itself. In deep space it is laid on a thin disc tilted to match its outline. Which edge is nearer, and how thick it is, are guesses.'
+  if (d.kind === 'nebula' || d.kind === 'remnant') return 'From here you see the photograph itself. In deep space it gains depth that no picture can show, so its shape from the side is invented.'
+  return 'The scene shows the photograph itself, always turned toward you.'
+}
+
 function DeepPanel({ d, sky }: { d: DeepSky; sky: SkyData }) {
-  const g = useFixedSky(d), con = sky.con.get(d.con), name = deepName(d), lines = deepLines(d)
+  const g = useFixedSky(d), con = sky.con.get(d.con), name = deepName(d), lines = deepLines(d), photo = usePhotos()?.[d.code]
   const names = unique([d.messier ? `Messier ${d.messier}` : undefined, ...d.aliases, codeName(d)]).filter((x) => x !== name)
   return (
     <>
@@ -74,12 +107,13 @@ function DeepPanel({ d, sky }: { d: DeepSky; sky: SkyData }) {
         <div className="intro">
           {SKY_NOTES[d.id] && <p className="lead">{SKY_NOTES[d.id]}</p>}
           <Views id={d.id} fly={!!d.distPc} />
+          <Portrait code={d.code} name={name} />
           <Gallery id={d.id} />
         </div>
         <Section title="The object" open><Lines lines={lines} />{names.length > 0 && <p className="note">Also called {names.join(', ')}.</p>}</Section>
         <SkySection g={g} />
         <Sources>
-          <p className="prose">{d.kind === 'galaxy' ? 'In the scene it is a soft disc with the right place, width and tilt. Its spiral arms are a generic pattern, and which side is nearer is not known from its outline.' : 'In the scene it is a soft glow with the right place and width, not its true shape.'} Photographs often use colours the eye cannot see.</p>
+          <p className="prose">{caveat(d, photo)} Photographs gather light for hours and often use colours the eye cannot see.</p>
           <ul className="sources">{unique(lines.map((l) => l.source)).map((x) => <li key={x}>{x}</li>)}</ul>
         </Sources>
       </div>
@@ -92,7 +126,7 @@ function ConstellationPanel({ id, sky }: { id: string; sky: SkyData }) {
   const at = useMemo(() => ({ ra: c.at[0], dec: c.at[1] }), [c])
   const g = useFixedSky(at)
   const stars = useMemo(() => sky.stars.filter((s) => s.con === id && (s.name || s.bayer)).slice(0, 8), [sky, id])
-  const deep = useMemo(() => sky.deep.filter((d) => d.con === id && (d.messier || d.name)).sort((a, b) => (a.mag ?? 99) - (b.mag ?? 99)).slice(0, 12), [sky, id])
+  const deep = useMemo(() => sky.deep.filter((d) => d.con === id && (d.messier || d.name)).slice(0, 12), [sky, id])
   return (
     <>
       <PanelHead title={c.name} type={<>Constellation, {c.en}</>} />

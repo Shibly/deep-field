@@ -1,5 +1,6 @@
 /* Shared TSL building blocks. One source compiles to WGSL for WebGPU and GLSL for WebGL 2. */
 import * as TSL from 'three/tsl'
+import { Data3DTexture, LinearFilter, RedFormat, RepeatWrapping } from 'three/webgpu'
 
 // The published TSL types reject most valid operator chains, so shader code opts out of them here only.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -52,6 +53,19 @@ export const noise3: N = t.Fn(([x]: N[]) => {
     u.z,
   )
 })
+const LATTICE = 32
+let grid: Data3DTexture | null = null
+/** The same kind of noise as `noise3` read from a small texture, for loops that need it many times a pixel. It repeats every 32 units. */
+export const lattice = (x: N): N => {
+  if (!grid) {
+    const data = new Uint8Array(LATTICE ** 3)
+    let seed = 20_051
+    for (let i = 0; i < data.length; i++) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; data[i] = seed >>> 24 }
+    grid = new Data3DTexture(data, LATTICE, LATTICE, LATTICE)
+    grid.format = RedFormat; grid.wrapS = grid.wrapT = grid.wrapR = RepeatWrapping; grid.minFilter = grid.magFilter = LinearFilter; grid.unpackAlignment = 1; grid.needsUpdate = true
+  }
+  return t.texture3D(grid, t.vec3(x).div(LATTICE)).level(0).r
+}
 export const fbm = (p: N, octaves: number): N => {
   let sum = t.float(0)
   let q = p

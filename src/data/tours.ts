@@ -161,9 +161,18 @@ export const TOURS: Tour[] = [
       { title: 'The Sun is a star', text: 'Step back a few light-years and it becomes one point among many. The ring is ten light-years from it.', shot: { mode: 'deep', at: 'sun', distance: 9 } },
       { title: 'Sirius', text: 'The brightest star in our night sky, partly because it is close, 8.6 light-years. A white dwarf, the ember of a dead star, circles it.', shot: { mode: 'deep', at: 'star:32349', distance: 1.6 } },
       { title: 'The Pleiades', text: 'A family of stars about 440 light-years away, born together around 100 million years ago. When dinosaurs walked the Earth, these had only just lit.', shot: { mode: 'deep', at: 'dso:Mel022' } },
-      { title: 'The Orion Nebula', text: 'A cloud where stars are forming now, about 1,350 light-years away and visible to the eye as a smudge in Orion’s sword. The true shape is far more tangled than this soft model.', shot: { mode: 'deep', at: 'dso:NGC 1976' } },
+      { title: 'The Orion Nebula', text: 'A cloud where stars are forming now, about 1,350 light-years away and visible to the eye as a smudge in Orion’s sword. From Earth it looks as in this photograph. Its depth is a guess.', shot: { mode: 'deep', at: 'dso:NGC 1976' } },
       { title: 'The Milky Way', text: 'Our galaxy from outside, which nobody has seen. This is a model, with arms placed where young stars have been measured. The Sun is about 26,700 light-years from the centre.', shot: { mode: 'deep', at: 'dso:galaxy' } },
       { title: 'Andromeda', text: 'The nearest large galaxy, 2.5 million light-years away. The light arriving from it tonight set out before there were people. On a dark night you can see it with no telescope.', shot: { mode: 'deep', at: 'dso:NGC 224' } },
+    ],
+  },
+  {
+    id: 'galaxies', name: 'Out among the galaxies', face: 'photo:dso:NGC 5194', stops: [
+      { title: 'The Large Magellanic Cloud', text: 'A small galaxy beside ours, about 160,000 light-years away. People in the southern hemisphere see it with no telescope. The brightest pink patch is the Tarantula Nebula, where very heavy stars are forming.', shot: { mode: 'deep', at: 'dso:ESO056-115' } },
+      { title: 'The Whirlpool', text: 'A spiral like our own, seen from above. The pink knots are clouds where stars are being born, lined up along the arms. A smaller galaxy is passing and pulls on them.', shot: { mode: 'deep', at: 'dso:NGC 5194' } },
+      { title: 'The Sombrero', text: 'We see this one almost from the side. The dark line is a ring of dust in front of a great ball of old stars.', shot: { mode: 'deep', at: 'dso:NGC 4594' } },
+      { title: 'Virgo A', text: 'A giant ball of old stars in the middle of the Virgo Cluster. The black hole at its centre holds about 6.5 billion times the mass of the Sun. In 2019 it became the first ever to have its picture taken.', shot: { mode: 'deep', at: 'dso:NGC 4486' } },
+      { title: 'The cosmic web', text: 'Every point is a galaxy whose distance has been measured from its redshift, about 43,000 in all. They gather in walls and threads with great gaps between. Dark matter holds this pattern together.', shot: { mode: 'deep', at: 'dso:galaxy', distance: 1.5e8 } },
     ],
   },
 ]

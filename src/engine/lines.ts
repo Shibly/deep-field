@@ -106,6 +106,14 @@ export class LineBatch {
   dispose() { this.geometry.dispose(); (this.mesh.material as NodeMaterial).dispose() }
 }
 
+/** How fast starlight falls off from its core. Telescopes measure 1.8 to 2.5. */
+const STAR_FALL = 1.95
+/** Reach and strength of a star that sends `flux` times the light of the faintest one shown, for a core of `core` pixels. */
+export function starLight(flux: N, core: N, gain: N): { size: N; strength: N } {
+  const strength = t.pow(flux, 0.62).mul(0.2).mul(gain).mul(t.smoothstep(1, 1.7, flux)).min(26)
+  return { size: t.sqrt(t.pow(t.max(strength.div(0.004), 1), 1 / STAR_FALL).sub(1)).add(1).min(26).mul(core), strength }
+}
+
 /** Round points with a soft core, sized in pixels: stars, asteroids, ring particles. */
 export class PointBatch {
   readonly mesh: Mesh
@@ -116,8 +124,13 @@ export class PointBatch {
   /** Multiplies every point size, for the display's pixel ratio. */
   readonly sizeScale: { value: number } = t.uniform(1)
 
-  /** `place` holds xyz and size in pixels; `tint` holds linear rgb and strength. */
-  constructor(count: number, options: { depthTest: boolean; logDepth: boolean; renderOrder: number; shape?: (u: N, size: N, tint: N, at: N) => { size: N; strength: N }; move?: (p: N) => N }) {
+  /**
+   * With `star`, points spread their light as a telescope does: a tight core of that radius in pixels and a wide,
+   * faint halo, so brighter stars look larger without a hard edge.
+   *
+   * `place` holds xyz and size in pixels; `tint` holds linear rgb and strength.
+   */
+  constructor(count: number, options: { depthTest: boolean; logDepth: boolean; renderOrder: number; shape?: (u: N, size: N, tint: N, at: N) => { size: N; strength: N }; move?: (p: N) => N; star?: N }) {
     this.place = new InstancedBufferAttribute(new Float32Array(count * 4), 4)
     this.tint = new InstancedBufferAttribute(new Float32Array(count * 4), 4)
     const g = this.geometry
@@ -135,7 +148,8 @@ export class PointBatch {
     m.vertexNode = t.select(view.z.greaterThan(0).or(strength.lessThanEqual(0)), t.vec4(0, 0, -2, 1), t.vec4(clip.xy.add(t.positionGeometry.xy.mul(size).div(u.viewport).mul(clip.w)), clip.zw))
     const q = t.varying(t.positionGeometry.xy), rgb = t.varying(T.xyz.mul(strength))
     const r2 = q.dot(q)
-    m.colorNode = t.vec4(rgb.mul(t.exp(r2.mul(-4.5)).mul(t.smoothstep(1, 0.7, r2))).mul(u.opacity), 1)
+    const spread = options.star ? t.pow(r2.mul(t.varying(size.div(options.star).pow(2))).add(1), -STAR_FALL) : t.exp(r2.mul(-4.5))
+    m.colorNode = t.vec4(rgb.mul(spread.mul(t.smoothstep(1, options.star ? 0.25 : 0.7, r2))).mul(u.opacity), 1)
     if (options.logDepth && options.depthTest) m.depthNode = logDepth(t.varying(view.z), u)
     m.transparent = true
     m.blending = AdditiveBlending

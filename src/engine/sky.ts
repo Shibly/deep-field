@@ -1,10 +1,11 @@
 import { BackSide, Mesh, MeshBasicNodeMaterial, SphereGeometry, type Texture, Vector3 } from 'three/webgpu'
 import { type Star, loadSkyData } from '../data/skydata.ts'
-import { dataFile } from '../data/vault.ts'
+import { type PackedStars, brighterThan, colourIndex, loadStars } from '../data/starfile.ts'
 import { DEG, type Vec3, eqToEcl, fromRaDec, norm } from '../ephemeris/vec.ts'
 import { orientationQuaternion, toThree } from './frame.ts'
-import { PointBatch } from './lines.ts'
+import { PointBatch, starLight } from './lines.ts'
 import { type N, t } from './shading.ts'
+import { SkyTiles } from './skyTiles.ts'
 
 /** Drawn first with no depth, so any radius inside the far plane works. */
 export const SKY_RADIUS = 300_000
@@ -24,22 +25,32 @@ export function starColor(bv: number): [number, number, number] {
   return c.map((v) => 0.25 + 0.75 * (v / top)) as [number, number, number]
 }
 
+const COLOURS = Array.from({ length: 256 }, (_, i) => starColor(colourIndex(i)))
+/** Colour of a star from the byte the packed files hold. */
+export const packedColor = (byte: number) => COLOURS[byte]
+
 const v3 = new Vector3()
 
 /** The celestial sphere: a survey map of the Milky Way with every catalogued star drawn over it. */
 export class Sky {
   readonly milkyWay: Mesh
+  readonly tiles: SkyTiles
   readonly bright: PointBatch
+  /** Fainter stars in two steps, to magnitude 9 and 11. */
   faint: PointBatch | null = null
+  deep: PointBatch | null = null
   stars: Star[] = []
   /** Direction of every bright star at the current epoch, in the order of `stars`. */
   dirs: Vec3[] = []
-  readonly uniforms = { limit: t.uniform(6.5) as { value: number }, gain: t.uniform(1) as { value: number }, unit: t.uniform(1) as { value: number }, glow: t.uniform(0.35) as { value: number } }
+  readonly uniforms = { limit: t.uniform(6.5) as { value: number }, gain: t.uniform(1) as { value: number }, unit: t.uniform(1) as { value: number }, glow: t.uniform(0.35) as { value: number },
+    /** Angle of one screen pixel, radians. */
+    pixel: t.uniform(0.001) as { value: number } }
   private readonly map: { value: Texture }
   private epoch = 2000
   private readonly logDepth: boolean
-  /** Raw rows of the faint stars, kept for the deep-space view. */
-  faintData: ArrayBuffer | null = null
+  /** The faint stars, kept for the deep-space view. */
+  readonly packed: Partial<Record<'faint' | 'deep', PackedStars>> = {}
+  private readonly asked: Partial<Record<'faint' | 'deep', Promise<PointBatch | null>>> = {}
 
   private constructor(rows: Star[], blank: Texture, logDepth: boolean) {
     this.stars = rows
@@ -47,9 +58,8 @@ export class Sky {
     const map = t.texture(blank)
     this.map = map
     const m = new MeshBasicNodeMaterial()
-    const c = map.sample(t.vec2(t.uv().x.oneMinus(), t.uv().y.oneMinus())).rgb
-    // A little contrast keeps the empty sky black and lets the dust lanes read.
-    m.colorNode = t.vec4(t.pow(t.max(c.sub(0.012), 0), t.vec3(1.45)).mul(this.uniforms.glow).mul(1.5), 1)
+    const at = t.vec2(t.uv().x.oneMinus(), t.uv().y.oneMinus())
+    m.colorNode = t.vec4(this.haze(map, at, 0.45, this.texels), 1)
     m.side = BackSide
     m.depthTest = false
     m.depthWrite = false
@@ -57,11 +67,27 @@ export class Sky {
     this.milkyWay.frustumCulled = false
     this.milkyWay.renderOrder = -200
     orientationQuaternion({ x: eqToEcl([1, 0, 0]), y: eqToEcl([0, 1, 0]), z: eqToEcl([0, 0, 1]) }, this.milkyWay.quaternion)
+    this.tiles = new SkyTiles(SKY_RADIUS, (tile, uv, texels) => this.haze(tile, uv, 0, texels))
     this.bright = this.batch(rows.length)
     rows.forEach((s, i) => {
       this.bright.tint.setXYZW(i, ...starColor(s.bv), 1)
     })
     this.placeStars(2000)
+  }
+
+  /**
+   * Stored colour of the Milky Way to light. `texels` is the sharpness of the map in pixels per radian. `soften` holds back the grain of a coarse map. Seen closer than a map's own
+   * sharpness its stars would show as blots, so there it gives way to a smooth glow under the stars of the catalogue.
+   */
+  private haze(map: N, uv: N, soften: number, texels: N): N {
+    const c = map.sample(uv).rgb.toVar(), stretched = t.smoothstep(1.1, 0.3, t.float(texels).mul(this.uniforms.pixel))
+    const blur = map.sample(uv).level(stretched.mul(2.2).add(1.6)).rgb
+    const mixed = t.mix(c, blur, stretched.mul(0.75).max(soften)).toVar()
+    // Undo the squeeze of tools/build-sky.ts, so bright star clouds keep their full range on an HDR screen.
+    const light = mixed.div(t.max(t.float(1).sub(mixed.mul(0.6)), 0.3)).toVar()
+    // Contrast keeps the empty sky black and lets the dust lanes read. A little more colour than the eye would see, like a photograph.
+    const deep = t.pow(t.max(light.sub(0.01), 0), t.vec3(1.4)).toVar(), grey = t.dot(deep, t.vec3(0.3, 0.59, 0.11))
+    return t.max(t.mix(t.vec3(grey), deep, 1.18), 0).mul(this.uniforms.glow).mul(2.3)
   }
 
   static async load(blank: Texture, logDepth: boolean): Promise<Sky> {
@@ -72,13 +98,9 @@ export class Sky {
   batch(count: number) {
     return new PointBatch(count, {
       depthTest: true, logDepth: this.logDepth, renderOrder: -150,
-      // `size` carries the magnitude. Brighter stars grow slowly and strengthen fast, as on film.
-      shape: (_u: N, mag: N) => {
-        const flux = t.pow(t.float(10), t.float(this.uniforms.limit as N).sub(mag).mul(0.4)).toVar()
-        const size = t.pow(flux, 0.17).mul(1.15).clamp(1.15, 7.5).mul(this.uniforms.unit)
-        const strength = t.select(flux.lessThan(1), t.float(0), t.pow(flux, 0.42).mul(0.16).min(2.6)).mul(this.uniforms.gain)
-        return { size, strength }
-      },
+      // `size` carries the magnitude.
+      shape: (_u: N, mag: N) => starLight(t.pow(t.float(10), t.float(this.uniforms.limit as N).sub(mag).mul(0.4)).toVar(), this.uniforms.unit, this.uniforms.gain),
+      star: this.uniforms.unit,
     })
   }
 
@@ -104,22 +126,25 @@ export class Sky {
 
   setYear(year: number) { if (Math.abs(year - this.epoch) > 20) this.placeStars(year) }
 
-  setMap(t: Texture) { this.map.value = t }
+  /** Pixels of the whole-sky map per radian. */
+  private readonly texels: { value: number } = t.uniform(2048 / (2 * Math.PI))
+  setMap(t: Texture, size: number) { this.map.value = t; this.texels.value = size / (2 * Math.PI) }
 
-  async loadFaint(): Promise<PointBatch | null> {
-    if (this.faint) return this.faint
-    const buf = this.faintData = await dataFile<ArrayBuffer>('stars-faint.bin', 'arrayBuffer')
-    const view = new DataView(buf)
-    const n = Math.floor(buf.byteLength / 12)
-    const b = this.batch(n)
-    for (let i = 0; i < n; i++) {
-      const o = i * 12
-      const ra = (view.getUint16(o, true) / 65535) * 2 * Math.PI, dec = (view.getInt16(o + 2, true) / 32767) * 90 * DEG
-      toThree(eqToEcl(fromRaDec(ra, dec)), v3).multiplyScalar(SKY_RADIUS)
-      b.place.setXYZW(i, v3.x, v3.y, v3.z, view.getInt16(o + 4, true) / 1000)
-      b.tint.setXYZW(i, ...starColor(view.getInt16(o + 6, true) / 1000), 1)
-    }
-    this.faint = b
-    return b
+  /** Adds the stars down to magnitude 9, or on to 11. Null when they could not be loaded; asking again tries again. */
+  load(which: 'faint' | 'deep'): Promise<PointBatch | null> {
+    return (this.asked[which] ??= loadStars(which).then((s) => {
+      const b = this.batch(s.count)
+      for (let i = 0; i < s.count; i++) {
+        b.place.setXYZW(i, s.dirs[i * 3] * SKY_RADIUS, s.dirs[i * 3 + 1] * SKY_RADIUS, s.dirs[i * 3 + 2] * SKY_RADIUS, s.mag[i])
+        b.tint.setXYZW(i, ...packedColor(s.colour[i]), 1)
+      }
+      this.packed[which] = s
+      return (this[which] = b)
+    }).catch(() => { delete this.asked[which]; return null }))
+  }
+
+  /** Draws only the packed stars bright enough to show, which are first in their list. */
+  trim() {
+    for (const k of ['faint', 'deep'] as const) { const b = this[k], s = this.packed[k]; if (b && s) { b.geometry.instanceCount = brighterThan(s.mag, this.uniforms.limit.value); if (!b.geometry.instanceCount) b.mesh.visible = false } }
   }
 }

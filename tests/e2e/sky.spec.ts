@@ -20,7 +20,7 @@ test('the three views lead into each other and back', async ({ page }, info) => 
   await expect(page.locator('.panel-left')).toContainText('23:00')
   await view(page, 'Deep Space')
   await expect.poll(() => mode(page), { timeout: 15_000 }).toBe('deep')
-  await expect(page.locator('.panel-left')).toContainText('Proxima Centauri')
+  await expect(page.locator('.panel-left')).toContainText('Andromeda Galaxy')
   await view(page, 'Solar System')
   await expect.poll(() => mode(page), { timeout: 15_000 }).toBe('solar')
   // The view that was left comes back.
@@ -82,6 +82,8 @@ test('a refused location is explained', async ({ page, context }, info) => {
 
 test('daylight hides the stars until nightfall', async ({ page }, info) => {
   await open(page, info)
+  // The sky opens dark at any hour, so daylight is asked for.
+  await page.evaluate(() => { const st = (window as any).meridianStore; st.getState().setSetting('daylight', true) })
   await at(page, Date.parse('2026-06-21T12:00:00Z'))
   await view(page, 'Planetarium')
   await expect.poll(() => mode(page), { timeout: 15_000 }).toBe('sky')

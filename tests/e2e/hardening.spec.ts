@@ -26,9 +26,11 @@ for (const tier of ['low', 'medium', 'high', 'ultra'] as const) {
     await page.evaluate(() => window.meridian.goTo('jupiter', 0))
     const at = await spot(page, 'jupiter')
     await expect.poll(() => brightness(page, at.x, at.y), { timeout: 15_000 }).toBeGreaterThan(60)
+    // The sky changes to its new size in the background.
+    await expect.poll(() => page.evaluate(() => { const e = window.meridian as any; return Math.max(...[...e.textures.cache.values()].map((x: any) => x.size)) - e.tier.maxTexture }), { timeout: 15_000 }).toBeLessThanOrEqual(0)
     const s = await page.evaluate(() => { const e = window.meridian as any; return { used: e.textures.bytes, budget: e.textures.budget, max: Math.max(...[...e.textures.cache.values()].map((x: any) => x.size)), limit: e.tier.maxTexture, active: (window as any).meridianStore.getState().activeQuality } })
     expect(s.active).toBe(tier)
-    expect(s.max).toBeLessThanOrEqual(Math.max(s.limit, 4096))
+    expect(s.max).toBeLessThanOrEqual(s.limit)
     expect(s.used).toBeLessThan(s.budget)
   })
 }

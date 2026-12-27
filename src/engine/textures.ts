@@ -10,6 +10,7 @@ export const TEXTURES = manifest as Record<string, { sizes: number[]; unmapped?:
 const DATA_MAPS = /-normal$|-ocean$/
 const BASE = import.meta.env.BASE_URL
 
+const bytesOf = (t: Texture, size: number) => { const i = t.image as { width: number; height: number }; return (size === 8192 ? size * (size / 2) : i.width * i.height * 4) * 1.33 }
 const pixel = (rgba: number[]) => new DataTexture(new Uint8Array(rgba), 1, 1, RGBAFormat)
 
 interface Entry { texture: Texture; size: number; used: number; bytes: number }
@@ -24,6 +25,8 @@ export class TextureStore {
   readonly flat: Texture
   readonly clear: Texture
   readonly clearStrip: Texture
+  /** Stands in for a photograph, which clamps at its edges where maps wrap around. */
+  readonly dark: Texture
   private readonly cache = new Map<string, Entry>()
   private readonly pending = new Map<string, Promise<Texture | null>>()
   private readonly bitmaps = new ImageBitmapLoader()
@@ -45,6 +48,7 @@ export class TextureStore {
     this.clear = this.finish(pixel([0, 0, 0, 0]), '', false)
     this.clearStrip = this.finish(pixel([0, 0, 0, 0]), '', false)
     this.clearStrip.wrapS = ClampToEdgeWrapping
+    this.dark = this.finish(pixel([0, 0, 0, 255]), 'photo/', false)
   }
 
   /** Lets go of a map that a sharper one has replaced. */
@@ -59,7 +63,7 @@ export class TextureStore {
 
   /** The best map already in memory, up to `size`. */
   peek(name: string, size: number, now: number): Entry | undefined {
-    for (const s of [8192, 4096, 2048, 512]) {
+    for (const s of [8192, 4096, 2048, 1024, 512]) {
       if (s > size) continue
       const e = this.cache.get(`${s}/${name}`)
       if (e) { e.used = now; return e }
@@ -77,7 +81,7 @@ export class TextureStore {
       this.pendingCount++
       p = this.load(name, size)
         .then((texture) => {
-          this.cache.set(key, { texture, size, used: keep ? Infinity : performance.now(), bytes: size * (size / 2) * (size === 8192 ? 1 : 4) * 1.33 })
+          this.cache.set(key, { texture, size, used: keep ? Infinity : performance.now(), bytes: bytesOf(texture, size) })
           return texture
         })
         // A dropped connection should not leave a world blank for good, so it may be asked for again.
@@ -89,10 +93,14 @@ export class TextureStore {
   }
 
   private async load(name: string, size: number): Promise<Texture> {
+    if (name.startsWith('photo/')) return this.finish(new Texture(await this.bitmaps.loadAsync(`${BASE}photos/${name.slice(6)}-${size}.webp`)), name, true)
     const folder = `${BASE}textures/${size / 1024}k/${name}`
     if (size === 8192) return this.finish(await this.ktx.loadAsync(`${folder}.ktx2`), name, false)
     return this.finish(new Texture(await this.bitmaps.loadAsync(`${folder}.webp`)), name, true)
   }
+
+  /** One picture outside the size folders, such as the sheet of small photographs. */
+  async sheet(path: string): Promise<Texture> { return this.finish(new Texture(await this.bitmaps.loadAsync(`${BASE}${path}`)), 'photo/', true) }
 
   async strip(name: string): Promise<Texture> {
     const t = this.finish(new Texture(await this.bitmaps.loadAsync(`${BASE}textures/${name}.webp`)), name, true)
@@ -103,7 +111,7 @@ export class TextureStore {
   private finish(t: Texture, name: string, mips: boolean): Texture {
     t.colorSpace = DATA_MAPS.test(name) ? NoColorSpace : SRGBColorSpace
     t.flipY = false
-    t.wrapS = RepeatWrapping
+    t.wrapS = name.startsWith('photo/') ? ClampToEdgeWrapping : RepeatWrapping
     t.wrapT = ClampToEdgeWrapping
     t.magFilter = LinearFilter
     t.minFilter = LinearMipmapLinearFilter
@@ -113,14 +121,14 @@ export class TextureStore {
     return t
   }
 
-  /** Frees sharp maps unused for `idleMs`. The 2K set stays so revisits are instant, until memory runs short. The small set always stays. */
+  /** Frees sharp maps unused for `idleMs`. The 2K set stays so revisits are instant, until memory runs short. The small set of maps always stays. */
   sweep(now: number, idleMs = 20_000) {
     const idle = [...this.cache].filter(([, e]) => now - e.used >= idleMs).sort((a, b) => a[1].used - b[1].used)
     for (const [key, e] of idle) if (e.size > 2048) this.free(key, e)
     let total = this.bytes
     for (const [key, e] of idle) {
       if (total <= this.budget) break
-      if (e.size === 2048) { this.free(key, e); total -= e.bytes }
+      if (e.size === 2048 || key.includes('/photo/')) { this.free(key, e); total -= e.bytes }
     }
   }
 

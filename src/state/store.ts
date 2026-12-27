@@ -36,6 +36,8 @@ export interface Settings {
   starNames: boolean
   deepSky: boolean
   deepSkyNames: boolean
+  /** The best known of them at a size that can be seen, however small they are in truth. */
+  enlarge: boolean
   gridHorizon: boolean
   gridEquator: boolean
   gridEcliptic: boolean
@@ -56,12 +58,17 @@ export interface Settings {
   bloom: boolean
   lensEffects: boolean
   solarActivity: boolean
+  /** Light brighter than white, on screens that can show it. */
+  hdr: boolean
+  /** Photographs in place of drawn glows, and every galaxy of a redshift survey. */
+  photos: boolean
+  galaxies: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
   planetNames: true, moonNames: true, smallNames: false, planetOrbits: true, moonOrbits: true, smallOrbits: false, smallBodies: true, placeNames: true, distances: false, orbitDetails: false,
-  daylight: true, ground: true, constellations: true, constellationNames: true, starNames: true, deepSky: true, deepSkyNames: true, gridHorizon: false, gridEquator: false, gridEcliptic: false, rings3d: true, figures: false, atmospheres: true, clouds: true, rings: true, stars: true, milkyWay: true,
-  ecliptic: false, equator: false, axes: false, nightFill: false, shadows: true, bloom: true, lensEffects: true, solarActivity: true,
+  daylight: false, ground: true, constellations: true, constellationNames: true, starNames: true, deepSky: true, deepSkyNames: true, enlarge: true, gridHorizon: false, gridEquator: false, gridEcliptic: false, rings3d: true, figures: false, atmospheres: true, clouds: true, rings: true, stars: true, milkyWay: true,
+  ecliptic: false, equator: false, axes: false, nightFill: false, shadows: true, bloom: true, lensEffects: true, solarActivity: true, hdr: true, photos: true, galaxies: true,
 }
 
 /** Special ways of looking at one body. They reset on reload. */
@@ -86,6 +93,8 @@ export type CameraRecord =
   | { kind: 'deep'; target: Vec3; tracked: string; yaw: number; pitch: number; distance: number }
 
 /** What a tour changed, so leaving it puts everything back. */
+/** Colours of the interface. Automatic follows the device. */
+export type Theme = 'dark' | 'light' | 'auto'
 export interface BeforeTour { layers: Partial<Settings>; scale: ScaleMode; leftOpen: boolean; rightOpen: boolean; ms: number; rate: number; playing: boolean; place: Place }
 
 export interface AppState {
@@ -111,8 +120,11 @@ export interface AppState {
   rate: number
   scale: ScaleMode
   quality: Quality | 'auto'
+  theme: Theme
   /** Tier in use, which differs from `quality` only on automatic. */
   activeQuality: Quality
+  /** The screen and browser can show light brighter than white. */
+  hdrReady: boolean
   settings: Settings
   lenses: Lenses
   /** Turns true once asteroids, comets, minor moons and spacecraft can be searched. */
@@ -147,18 +159,21 @@ export const useStore = create<AppState>()(
   persist(
     (set) => ({
       mode: 'solar', travelling: false, veil: false, place: GREENWICH, homePlace: GREENWICH, aim: null, fromSun: 0, selected: null, focus: 'sun', flying: false, nowMs: Date.now(), playing: true, rate: 1, scale: 'cinematic',
-      quality: 'auto', activeQuality: 'high', settings: DEFAULT_SETTINGS, lenses: { heat: false, bare: false, storm: false }, catalogueReady: false, immersive: false, leftOpen: true, rightOpen: true, leftWidth: 272, rightWidth: 372,
+      quality: 'auto', theme: 'dark', activeQuality: 'high', hdrReady: false, settings: DEFAULT_SETTINGS, lenses: { heat: false, bare: false, storm: false }, catalogueReady: false, immersive: false, leftOpen: true, rightOpen: true, leftWidth: 272, rightWidth: 372,
       dialog: null, leftTab: 'objects', event: null, measure: null, tour: null, before: null, views: [], compare: ['earth', 'mars', 'venus', 'jupiter'], renderer: null, ready: false, failure: null, notice: null,
       set: (patch) => set(patch),
       setSetting: (key, value) => set((s) => ({ settings: { ...s.settings, [key]: value } })),
     }),
     {
+      // The app's first name. Changing it would lose everyone's saved settings.
       name: 'meridian',
-      version: 1,
+      version: 2,
+      // Version 2 opens the planetarium on a dark sky, so there is something to see at any hour.
+      migrate: (saved, from) => { const p = saved as Partial<AppState>; return from < 2 && p?.settings ? { ...p, settings: { ...p.settings, daylight: false } } : p },
       storage: preferences(),
       // The page waits for the saved values, so nothing starts in the wrong state. See main.tsx.
       skipHydration: true,
-      partialize: (s) => ({ settings: { ...s.settings, ...s.before?.layers }, scale: s.before?.scale ?? s.scale, quality: s.quality, leftOpen: s.before?.leftOpen ?? s.leftOpen, rightOpen: s.before?.rightOpen ?? s.rightOpen, views: s.views, leftWidth: s.leftWidth, rightWidth: s.rightWidth, compare: s.compare, homePlace: s.homePlace }),
+      partialize: (s) => ({ settings: { ...s.settings, ...s.before?.layers }, scale: s.before?.scale ?? s.scale, quality: s.quality, theme: s.theme, leftOpen: s.before?.leftOpen ?? s.leftOpen, rightOpen: s.before?.rightOpen ?? s.rightOpen, views: s.views, leftWidth: s.leftWidth, rightWidth: s.rightWidth, compare: s.compare, homePlace: s.homePlace }),
       merge: (saved, now) => {
         const p = (saved ?? {}) as Partial<AppState>
         return { ...now, ...p, place: p.homePlace ?? now.place, settings: { ...now.settings, ...p.settings } }

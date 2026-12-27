@@ -69,7 +69,7 @@ export const GALAXY = {
   lines: [
     ['Distance to its centre', '26,700 light-years', 'GRAVITY Collaboration, 2019'], ['Width of the bright disc', 'about 100,000 light-years', 'NASA'], ['Central black hole', '4.3 million times the Sun’s mass', 'GRAVITY Collaboration, 2022'], ['Sun’s speed around the centre', 'about 230 km/s', 'Eilers et al. 2019'],
   ] as [string, string, string][],
-  caveat: 'No spacecraft has ever seen the galaxy from outside. This is a model: a bar, a disc and spiral arms placed where radio surveys of young stars find them. Its points of light are not individual real stars. Inside about 1,000 light-years, the stars you see are real ones at measured distances.',
+  caveat: 'No spacecraft has ever seen the galaxy from outside. This is an artist’s map built from measurements by ESA’s Gaia, given a thickness here. Its points of light are not individual real stars. Inside about 1,000 light-years, the stars you see are real ones at measured distances.',
 }
 
 /** Harvard letters, as the first letter of a spectrum gives them. */

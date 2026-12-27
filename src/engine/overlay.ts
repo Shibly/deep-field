@@ -82,11 +82,18 @@ export class Overlay {
       if (box.x > w || box.x + box.w < 0 || box.y > h || box.y + bh < 0) continue
       if (!m.selected && this.boxes.some((b) => b.x < box.x + box.w && b.x + b.w > box.x && b.y < box.y + box.h && b.y + b.h > box.y)) continue
       this.boxes.push(box)
-      g.globalAlpha = m.alpha * (m.id === hovered || m.selected ? 1 : 0.8)
-      g.shadowColor = 'rgba(0,0,0,.9)'; g.shadowBlur = 5
+      const strength = m.alpha * (m.id === hovered || m.selected ? 1 : 0.8)
+      // A dark edge, unseen against black, keeps names readable over the Milky Way and bright nebulae.
+      g.globalAlpha = Math.min(1, strength * 1.5)
+      g.shadowColor = 'rgba(0,0,0,.9)'; g.shadowBlur = 6
+      g.strokeStyle = 'rgba(4,6,9,.8)'; g.lineWidth = 3; g.lineJoin = 'round'
+      g.strokeText(m.text, x, y)
+      g.shadowBlur = 0
+      g.globalAlpha = strength
       g.fillStyle = `rgb(${m.selected ? SODIUM : m.tint ? ICE : CHALK})`
       g.fillText(m.text, x, y)
       if (m.sub) {
+        g.shadowBlur = 5
         g.font = `400 ${size - 2}px ${FONT}`
         g.globalAlpha *= 0.7
         g.fillStyle = `rgb(${CHALK})`

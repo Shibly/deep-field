@@ -60,6 +60,9 @@ export async function keepEvents(year: number, events: unknown) {
 /** Keeps preferences in the database, or in local storage where there is none. Writes only what changed, one at a time. */
 export function preferences<S extends object>(): PersistStorage<S> {
   let last: S | null = null, next: { name: string; value: StorageValue<S> } | null = null, busy = false
+  let unsaved: { name: string; value: StorageValue<S> } | null = null
+  // A page that closes before its last write has landed leaves it in local storage, which needs no waiting.
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', () => { if (unsaved) try { localStorage.setItem(unsaved.name, JSON.stringify(unsaved.value)) } catch { /* Not remembered. */ } })
   const same = (a: S | null, b: S) => a !== null && (Object.keys(b) as (keyof S)[]).every((k) => Object.is(a[k], b[k]) || (k === 'settings' && JSON.stringify(a[k]) === JSON.stringify(b[k])))
   const write = async () => {
     if (busy) return
@@ -69,7 +72,8 @@ export function preferences<S extends object>(): PersistStorage<S> {
       next = null
       try {
         const db = await vault()
-        if (db) await db.put('preferences', value, name); else localStorage.setItem(name, JSON.stringify(value))
+        if (db) { await db.put('preferences', value, name); localStorage.removeItem(name) } else localStorage.setItem(name, JSON.stringify(value))
+        if (unsaved?.value === value) unsaved = null
       } catch { /* Storage is full or forbidden: the visit still works, it is just not remembered. */ }
     }
     busy = false
@@ -77,13 +81,14 @@ export function preferences<S extends object>(): PersistStorage<S> {
   return {
     async getItem(name) {
       try {
-        const db = await vault()
-        return ((await db?.get('preferences', name)) as StorageValue<S> | undefined) ?? (JSON.parse(localStorage.getItem(name) ?? 'null') as StorageValue<S> | null)
+        const db = await vault(), left = JSON.parse(localStorage.getItem(name) ?? 'null') as StorageValue<S> | null
+        if (left && db) { await db.put('preferences', left, name); localStorage.removeItem(name) }
+        return left ?? ((await db?.get('preferences', name)) as StorageValue<S> | undefined) ?? null
       } catch { return null }
     },
     setItem(name, value) {
       if (same(last, value.state)) return
-      last = value.state; next = { name, value }
+      last = value.state; unsaved = next = { name, value }
       void write()
     },
     async removeItem(name) { await (await vault())?.delete('preferences', name).catch(() => undefined); try { localStorage.removeItem(name) } catch { /* Nothing kept there. */ } },
